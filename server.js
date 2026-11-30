@@ -1,0 +1,50 @@
+const http = require('node:http');
+const { DatabaseSync } = require('node:sqlite');
+const { randomUUID } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const dir = process.env.ACCOUNT_DATA_DIR || path.join(__dirname, 'data');
+fs.mkdirSync(dir, { recursive: true });
+const db = new DatabaseSync(path.join(dir, 'accounts.sqlite'));
+db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS transactions (
+ id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('收入','支出','转账')),
+ amount INTEGER NOT NULL CHECK(amount > 0), date TEXT NOT NULL, account TEXT NOT NULL,
+ category TEXT NOT NULL DEFAULT '', subcategory TEXT NOT NULL DEFAULT '', merchant TEXT NOT NULL DEFAULT '',
+ to_account TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT ''
+); CREATE INDEX IF NOT EXISTS transactions_date ON transactions(date);`);
+const insert = db.prepare('INSERT INTO transactions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+const update = db.prepare('UPDATE transactions SET type=?, amount=?, date=?, account=?, category=?, subcategory=?, merchant=?, to_account=?, tags=?, note=? WHERE id=?');
+function validate(x) {
+ if (!x || typeof x !== 'object' || !['收入','支出','转账'].includes(x.type)) throw Error('交易类型无效');
+ if (!Number.isSafeInteger(x.amount) || x.amount <= 0 || x.amount > 99999999900) throw Error('金额无效');
+ if (typeof x.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x.date) || !Number.isFinite(Date.parse(x.date)) || new Date(x.date).toISOString().slice(0,10) !== x.date) throw Error('日期无效');
+ for (const k of ['account','category','subcategory','merchant','toAccount','note']) if (x[k] != null && (typeof x[k] !== 'string' || x[k].length > 1000)) throw Error('字段无效：'+k);
+ const clean = k => (x[k] || '').trim();
+ if (!clean('account') || (x.type !== '转账' && !clean('category'))) throw Error('账户和分类不能为空');
+ if (x.type === '转账' && (!clean('toAccount') || clean('account') === clean('toAccount'))) throw Error('转账账户无效');
+ if (!Array.isArray(x.tags) || x.tags.length > 100 || x.tags.some(t => typeof t !== 'string' || t.length > 100)) throw Error('标签无效');
+ const id = x.id || randomUUID(); if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(id)) throw Error('记录 ID 无效');
+ return {id,type:x.type,amount:x.amount,date:x.date,account:clean('account'),category:clean('category'),subcategory:clean('subcategory'),merchant:clean('merchant'),toAccount:clean('toAccount'),tags:[...new Set(x.tags.map(t=>t.trim()).filter(Boolean))],note:clean('note')};
+}
+function values(x){return [x.type,x.amount,x.date,x.account,x.category,x.subcategory,x.merchant,x.toAccount,JSON.stringify(x.tags),x.note]}
+function readAll(){return db.prepare('SELECT * FROM transactions ORDER BY date DESC, rowid DESC').all().map(x=>({id:x.id,type:x.type,amount:x.amount,date:x.date,account:x.account,category:x.category,subcategory:x.subcategory,merchant:x.merchant,toAccount:x.to_account,tags:JSON.parse(x.tags),note:x.note}))}
+function atomic(fn){db.exec('BEGIN IMMEDIATE');try{fn();db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}}
+function json(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value))}
+async function body(req){let chunks=[],size=0;for await (const chunk of req){size+=chunk.length;if(size>5*1024*1024)throw Error('请求过大');chunks.push(chunk)}try{return JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw Error('JSON 格式无效')}}
+const server=http.createServer(async(req,res)=>{try{
+ const url=new URL(req.url,'http://localhost');
+ if(url.pathname.startsWith('/api/')){
+  if(req.method!=='GET' && req.headers.origin && req.headers.origin!==`http://${req.headers.host}`) return json(res,403,{error:'请求来源无效'});
+  if(url.pathname==='/api/transactions'&&req.method==='GET')return json(res,200,readAll());
+  if(url.pathname==='/api/transactions'&&req.method==='POST'){const input=await body(req);if(!Array.isArray(input)||!input.length||input.length>1000)throw Error('请提供 1 至 1000 条记录');const records=input.map(validate);atomic(()=>records.forEach(x=>insert.run(x.id,...values(x))));return json(res,201,records)}
+  if(url.pathname==='/api/restore'&&req.method==='POST'){const input=await body(req);if(!Array.isArray(input)||input.length>10000)throw Error('备份格式无效');const records=input.map(validate);atomic(()=>{db.exec('DELETE FROM transactions');records.forEach(x=>insert.run(x.id,...values(x)))});return json(res,200,{count:records.length})}
+  const match=url.pathname.match(/^\/api\/transactions\/([a-zA-Z0-9-]+)$/);
+  if(match&&req.method==='PUT'){const x=validate({...await body(req),id:match[1]});const r=update.run(...values(x),x.id);return json(res,r.changes?200:404,r.changes?x:{error:'记录不存在'})}
+  if(match&&req.method==='DELETE'){const r=db.prepare('DELETE FROM transactions WHERE id=?').run(match[1]);return json(res,r.changes?200:404,r.changes?{ok:true}:{error:'记录不存在'})}
+  return json(res,404,{error:'接口不存在'});
+ }
+ if(req.method!=='GET')return json(res,405,{error:'不支持的请求'});
+ const files={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/style.css':'style.css'};const file=files[url.pathname];if(!file)return json(res,404,{error:'未找到'});
+ res.writeHead(200,{'Content-Type':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','X-Content-Type-Options':'nosniff'});fs.createReadStream(path.join(__dirname,'public',file)).pipe(res);
+ }catch(e){console.error(e);json(res,400,{error:e.message||'请求失败'})}});
+const port=Number(process.env.PORT||3000);server.listen(port,'127.0.0.1',()=>console.log(`Account 已启动：http://127.0.0.1:${port}`));

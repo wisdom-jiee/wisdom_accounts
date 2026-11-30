@@ -1,0 +1,1 @@
+{"name":"account-personal-ledger","version":"1.0.0","private":true,"description":"个人手动记账与复盘","engines":{"node":">=22.13.0"},"scripts":{"start":"node server.js","test":"node --test"}}
