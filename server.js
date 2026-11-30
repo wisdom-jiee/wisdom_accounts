@@ -44,7 +44,9 @@ const server=http.createServer(async(req,res)=>{try{
   return json(res,404,{error:'接口不存在'});
  }
  if(req.method!=='GET')return json(res,405,{error:'不支持的请求'});
- const files={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/style.css':'style.css'};const file=files[url.pathname];if(!file)return json(res,404,{error:'未找到'});
- res.writeHead(200,{'Content-Type':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','X-Content-Type-Options':'nosniff'});fs.createReadStream(path.join(__dirname,'public',file)).pipe(res);
+ const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+ if (!(file === 'index.html' || /^assets\/[a-zA-Z0-9_-]+\.(js|css)$/.test(file))) return json(res,404,{error:'未找到'});
+ const fullPath=path.join(__dirname,'dist',file); if(!fs.existsSync(fullPath)) return json(res,404,{error:'前端尚未构建，请运行 npm run build'});
+ res.writeHead(200,{'Content-Type':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','X-Content-Type-Options':'nosniff'});fs.createReadStream(fullPath).pipe(res);
  }catch(e){console.error(e);json(res,400,{error:e.message||'请求失败'})}});
 const port=Number(process.env.PORT||3000);server.listen(port,'127.0.0.1',()=>console.log(`Account 已启动：http://127.0.0.1:${port}`));

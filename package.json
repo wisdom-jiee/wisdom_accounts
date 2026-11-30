@@ -1,1 +1,25 @@
-{"name":"account-personal-ledger","version":"1.0.0","private":true,"description":"个人手动记账与复盘","engines":{"node":">=22.13.0"},"scripts":{"start":"node server.js","test":"node --test"}}
+{
+  "name": "account-personal-ledger",
+  "version": "1.0.0",
+  "private": true,
+  "description": "个人手动记账与复盘",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "npm run build && node server.js",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}

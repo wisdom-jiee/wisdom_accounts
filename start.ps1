@@ -31,5 +31,5 @@ if ($remaining.Count -gt 0) {
 
 $env:PORT = "$port"
 Write-Host "Starting Account at http://127.0.0.1:$port ..."
-node server.js
+npm start
 exit $LASTEXITCODE

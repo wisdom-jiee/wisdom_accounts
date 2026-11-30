@@ -13,3 +13,4 @@ main{max-width:1800px;padding-left:3%;padding-right:3%}
 /* Enter amounts directly, without numeric stepper controls. */
 input[name="amount"]::-webkit-inner-spin-button,input[name="amount"]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 input[name="amount"]{appearance:textfield;-moz-appearance:textfield}
+.field label input,.field label select{display:block;margin-top:6px}.modal-backdrop{position:fixed;inset:0;background:#172d25aa;display:grid;place-items:center;padding:20px;z-index:10}.modal{background:white;border-radius:12px;width:min(850px,100%);max-height:90vh;overflow:auto;padding:25px}.notice{padding:12px 16px;margin-bottom:20px;background:#eaf3ee;border-radius:8px;color:#285c49}.notice button{float:right;border:0;background:none;color:inherit}
