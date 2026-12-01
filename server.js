@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const dir = process.env.ACCOUNT_DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(dir, { recursive: true });
+const modelService = require('./model-service')(dir);
 const db = new DatabaseSync(path.join(dir, 'accounts.sqlite'));
 db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS transactions (
  id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('收入','支出','转账')),
@@ -35,6 +36,18 @@ const server=http.createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://localhost');
  if(url.pathname.startsWith('/api/')){
   if(req.method!=='GET' && req.headers.origin && req.headers.origin!==`http://${req.headers.host}`) return json(res,403,{error:'请求来源无效'});
+  if(url.pathname==='/api/model/config'&&req.method==='GET')return json(res,200,modelService.publicConfig());
+  if(url.pathname==='/api/model/config'&&req.method==='PUT')return json(res,200,modelService.save(await body(req)));
+  if(url.pathname==='/api/model/config'&&req.method==='DELETE')return json(res,200,modelService.clear());
+  if(url.pathname==='/api/model/models'&&req.method==='POST')return json(res,200,await modelService.models());
+  if(url.pathname==='/api/model/test'&&req.method==='POST')return json(res,200,await modelService.test());
+  if(url.pathname==='/api/model/generate-stream'&&req.method==='POST'){
+   const input=await body(req);res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+   const send=value=>{if(!res.destroyed)res.write(JSON.stringify(value)+'\n')};
+   send({type:'status',message:'已提交请求，等待模型响应…'});
+   try{const drafts=await modelService.generate(input,readAll(),chunk=>send({type:'delta',content:chunk}));send({type:'result',drafts})}catch(e){send({type:'error',message:e.message||'生成失败'})}finally{res.end()}return;
+  }
+  if(url.pathname==='/api/model/generate'&&req.method==='POST')return json(res,200,await modelService.generate(await body(req), readAll()));
   if(url.pathname==='/api/transactions'&&req.method==='GET')return json(res,200,readAll());
   if(url.pathname==='/api/transactions'&&req.method==='POST'){const input=await body(req);if(!Array.isArray(input)||!input.length||input.length>1000)throw Error('请提供 1 至 1000 条记录');const records=input.map(validate);atomic(()=>records.forEach(x=>insert.run(x.id,...values(x))));return json(res,201,records)}
   if(url.pathname==='/api/restore'&&req.method==='POST'){const input=await body(req);if(!Array.isArray(input)||input.length>10000)throw Error('备份格式无效');const records=input.map(validate);atomic(()=>{db.exec('DELETE FROM transactions');records.forEach(x=>insert.run(x.id,...values(x)))});return json(res,200,{count:records.length})}
@@ -48,5 +61,5 @@ const server=http.createServer(async(req,res)=>{try{
  if (!(file === 'index.html' || /^assets\/[a-zA-Z0-9_-]+\.(js|css)$/.test(file))) return json(res,404,{error:'未找到'});
  const fullPath=path.join(__dirname,'dist',file); if(!fs.existsSync(fullPath)) return json(res,404,{error:'前端尚未构建，请运行 npm run build'});
  res.writeHead(200,{'Content-Type':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','X-Content-Type-Options':'nosniff'});fs.createReadStream(fullPath).pipe(res);
- }catch(e){console.error(e);json(res,400,{error:e.message||'请求失败'})}});
+ }catch(e){json(res,400,{error:e.message||'请求失败'})}});
 const port=Number(process.env.PORT||3000);server.listen(port,'127.0.0.1',()=>console.log(`Account 已启动：http://127.0.0.1:${port}`));
