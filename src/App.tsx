@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, type ModelConfig } from './api';
+import { flushSync } from 'react-dom';
 import { categories, defaultAccounts, money, today, toDraft, toTransaction, type Draft, type Transaction, type TransactionType } from './types';
 import './style.css';
+import EntryHero from './EntryHero';
+import TopNav, {type PageKey} from './components/TopNav';
 import { Review } from './Review';
 
 function Fields({draft, onChange, accounts, transferColumn = false}: {transferColumn?: boolean; draft: Draft; onChange: (d: Draft) => void; accounts: string[]}) {
@@ -56,8 +59,15 @@ function Settings({config,onConfig}:{config:ModelConfig;onConfig:(c:ModelConfig)
  <div className="model-actions"><button className="model-secondary" type="button" disabled={busy} onClick={()=>run(async()=>{onConfig(await api.clearConfig());setReplacingKey(false);setBaseURL(presets[0].url);setMode('provider');setModel('');setApiKey('');setClearKey(false);setModels([]);setStatus('配置已清除')})}>清除配置</button><div><button className="model-secondary" type="button" disabled={busy} onClick={()=>run(async()=>{await api.testModel(formValues);setStatus('连接成功')})}>测试连接</button><button className="model-primary" type="button" disabled={busy} onClick={()=>run(async()=>{await save();setStatus('配置已保存')})}>{busy?'处理中…':'保存'}</button></div></div>{status&&<p className="model-status" role="status">{status}</p>}
  </div></section></>;
 }
+function transitionEntry(update: () => void) {
+ if (!document.startViewTransition) {
+   update();
+   return;
+ }
+ document.startViewTransition(() => flushSync(update));
+}
 function App(){
- const [records,setRecords]=useState<Transaction[]>([]);const [drafts,setDrafts]=useState<Draft[]>([]);const [editing,setEditing]=useState<Draft|null>(null);const [page,setPage]=useState<'record'|'review'|'all'|'settings'>('record');const [error,setError]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);
+ const [records,setRecords]=useState<Transaction[]>([]);const [drafts,setDrafts]=useState<Draft[]>([]);const [editing,setEditing]=useState<Draft|null>(null);const [page,setPage]=useState<PageKey>('record');const [error,setError]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);
  const [config,setConfig]=useState<ModelConfig|null>(null);const [text,setText]=useState('');const [generating,setGenerating]=useState(false);const [adding,setAdding]=useState(false);
  const [configError,setConfigError] = useState(false);
  const [configAttempt,setConfigAttempt] = useState(0);
@@ -69,16 +79,20 @@ function App(){
  const configNotice = configError
    ? <div className="notice" role="alert">模型配置读取失败<button onClick={()=>{setConfigError(false);setConfigAttempt(n=>n+1)}}>重试</button></div>
    : <p role="status">正在读取模型配置…</p>;
- async function generate(){
-   if(!config)return;
-   if(!config.configured){setError('请先配置模型');setPage('settings');return}
+ async function generate() {
+   if (!config) return;
+   if (!config.configured) { setError('请先配置模型'); setPage('settings'); return; }
    setGenerating(true); setError(''); setMessage('');
    try {
-     const result = await api.generate(text,today(),accounts,categories);
-     setDrafts(previous => [...previous, ...result.map(({warnings: _warnings, ...draft}) => draft)]);
-     setText(''); setAdding(false);
-   } catch(e){setError(e instanceof Error ? e.message : '生成失败')}
-   finally {setGenerating(false)}
+     const result = await api.generate(text, today(), accounts, categories);
+     transitionEntry(() => {
+       setDrafts(previous => [...previous, ...result.map(({warnings: _warnings, ...draft}) => draft)]);
+       setText(''); setAdding(false); setGenerating(false);
+     });
+   } catch (e) {
+     setGenerating(false);
+     setError(e instanceof Error ? e.message : '生成失败');
+   }
  }
  const refresh=async()=>setRecords(await api.list());useEffect(()=>{api.list().then(setRecords).catch(e=>setError(`无法连接后端：${e.message}`))},[]);
  const accounts=useMemo(()=>[...new Set([...defaultAccounts,...records.flatMap(t=>[t.account,t.toAccount]).filter(Boolean)])],[records]);
@@ -86,14 +100,18 @@ function App(){
  async function saveEdit(e:FormEvent){e.preventDefault();if(!editing)return;try{setBusy(true);await api.update(toTransaction(editing));setEditing(null);await refresh();setMessage('修改已保存')}catch(e){setError(e instanceof Error?e.message:'保存失败')}finally{setBusy(false)}}
  async function remove(id:string){if(!confirm('确定删除这条记录吗？删除后统计会随之更新。'))return;try{await api.remove(id);await refresh();setMessage('记录已删除')}catch(e){setError(e instanceof Error?e.message:'删除失败')}}
  function backup(){const blob=new Blob([JSON.stringify({version:1,records},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`account-backup-${today()}.json`;a.click();URL.revokeObjectURL(url)}
- return <><header><div className="brand"><b aria-hidden="true">账</b><span>个人账本</span></div><nav aria-label="主导航"><button aria-current={page==='record'?'page':undefined} className={page==='record'?'active':''} onClick={()=>setPage('record')}>记一笔</button><button aria-current={page==='review'?'page':undefined} className={page==='review'?'active':''} onClick={()=>setPage('review')}>收支复盘</button><button aria-current={page==='all'?'page':undefined} className={page==='all'?'active':''} onClick={()=>setPage('all')}>所有记录</button><button aria-current={page==='settings'?'page':undefined} className={page==='settings'?'active':''} onClick={()=>setPage('settings')}>模型设置</button></nav></header><main key={page} className={'page-'+page}>{error&&<div className="notice" role="alert">{error} <button onClick={()=>setError('')}>关闭</button></div>}{message&&<div className="notice" role="status">{message} <button onClick={()=>setMessage('')}>关闭</button></div>}{page==='record'?<><div className="heading"><div><h1>记一笔</h1></div><time dateTime={today()}>{new Intl.DateTimeFormat('zh-CN', {year:'numeric',month:'long',day:'numeric',weekday:'long'}).format(new Date())}</time></div>{!drafts.length || adding ? <section className="composer" aria-label="记账输入"><textarea readOnly={generating} id="entry-text" aria-label="记账内容" rows={4} maxLength={10000} value={text} onChange={e=>setText(e.target.value)} placeholder="记下今天的收支，例如：午餐 28 元，微信支付。"/><div className="formfoot">{!config ? configNotice : <span>{!config.configured ? <button type="button" className="action" onClick={()=>setPage('settings')}>配置模型服务 →</button> : '可一次输入多笔，生成后再核对'}</span>}<div>{drafts.length>0&&<button className="action" disabled={generating} onClick={()=>setAdding(false)}>返回草稿</button>}<button type="button" className="primary" disabled={!config||generating||!text.trim()} onClick={generate}>{generating?'正在生成…':'生成草稿'}</button></div></div></section> : <form className="draft-sheet" onSubmit={submit}>
+ return <><TopNav page={page} onNavigate={setPage}/><main key={page} className={'page-'+page+(page==='record' && (!drafts.length || adding) ? ' showing-hero' : '')}>{error&&<div className="notice" role="alert">{error} <button onClick={()=>setError('')}>关闭</button></div>}{message&&<div className="notice" role="status">{message} <button onClick={()=>setMessage('')}>关闭</button></div>}{page==='record'?<>{!drafts.length || adding ? <EntryHero
+   text={text} setText={setText} generating={generating} ready={!!config} onGenerate={generate}
+   onReturn={drafts.length ? ()=>setAdding(false) : undefined}
+   status={!config ? configNotice : !config.configured ? <button className="action" onClick={()=>setPage('settings')}>配置模型服务 →</button> : null}
+ /> : <form className="draft-sheet" onSubmit={submit}>
    <div className="draft-heading"><h2>待保存记录 <small>{drafts.length} 笔</small></h2>
      <button type="button" className="action" disabled={busy} onClick={()=>setAdding(true)}>继续添加</button></div>
    <div className="draft-scroll"><div className={'draft-list'+(drafts.some(d=>d.type==='转账')?' has-transfers':'')}>
      {drafts.map(draft=><div className="draft-line" key={draft.id}>
        <Fields draft={draft} accounts={accounts} transferColumn={drafts.some(d=>d.type==='转账')}
          onChange={value=>setDrafts(rows=>rows.map(row=>row.id===draft.id?value:row))}/>
-       <button className="remove" type="button" disabled={busy} aria-label={'移除记录：'+(draft.merchant||draft.category||draft.type)} onClick={()=>setDrafts(rows=>rows.filter(row=>row.id!==draft.id))}>×</button>
+       <button className="remove" type="button" disabled={busy} aria-label={'移除记录：'+(draft.merchant||draft.category||draft.type)} onClick={()=>{const removeDraft = () => setDrafts(rows=>rows.filter(row=>row.id!==draft.id)); if (drafts.length === 1) transitionEntry(removeDraft); else removeDraft();}}>×</button>
      </div>)}
    </div></div>
    <div className="draft-foot"><button className="primary" disabled={busy}>{busy?'正在保存…':'保存记录'}</button></div>

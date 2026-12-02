@@ -10,7 +10,7 @@
 .statement strong { font-weight: 550; line-height: 1.25; margin: 8px 0; overflow-wrap: anywhere; }
 .balance { background: var(--ink); color: white; }
 .balance strong { font-size: clamp(28px, 3vw, 44px); }
-.balance small { color: #e1dbcf; }
+.balance small { color: #d5e3ec; }
 .statement-figure { color: var(--muted); }
 .statement-figure + .statement-figure { border-left: 1px solid var(--line); }
 .statement-figure strong { color: var(--ink); font-size: clamp(20px, 2vw, 32px); }
@@ -34,7 +34,7 @@
 .rank-meta { color: var(--muted); font-size: 12px; margin-top: 4px; }
 .rank-track, .rank-track i { display: block; height: 4px; border-radius: 2px; }
 .rank-track { background: var(--rule); margin-top: 8px; }
-.rank-track i { background: #b3745f; transition: width 200ms ease-out; }
+.rank-track i { background: var(--accent); transition: width 200ms ease-out; }
 .detail .review-section-title { padding: 20px; flex-wrap: wrap; }
 .detail input { width: min(220px, 100%); min-height: 38px; }
 .review-rows { overflow-x: auto; animation: records-in 160ms ease-out; }
