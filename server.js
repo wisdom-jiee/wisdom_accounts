@@ -31,7 +31,7 @@ function values(x){return [x.type,x.amount,x.date,x.account,x.category,x.subcate
 function readAll(){return db.prepare('SELECT * FROM transactions ORDER BY date DESC, rowid DESC').all().map(x=>({id:x.id,type:x.type,amount:x.amount,date:x.date,account:x.account,category:x.category,subcategory:x.subcategory,merchant:x.merchant,toAccount:x.to_account,tags:JSON.parse(x.tags),note:x.note}))}
 function atomic(fn){db.exec('BEGIN IMMEDIATE');try{fn();db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}}
 function json(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value))}
-async function body(req){let chunks=[],size=0;for await (const chunk of req){size+=chunk.length;if(size>5*1024*1024)throw Error('请求过大');chunks.push(chunk)}try{return JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw Error('JSON 格式无效')}}
+async function body(req, optional=false){let chunks=[],size=0;for await (const chunk of req){size+=chunk.length;if(size>5*1024*1024)throw Error('请求过大');chunks.push(chunk)}if(optional && size===0)return undefined;try{return JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw Error('JSON 格式无效')}}
 const server=http.createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://localhost');
  if(url.pathname.startsWith('/api/')){
@@ -39,8 +39,8 @@ const server=http.createServer(async(req,res)=>{try{
   if(url.pathname==='/api/model/config'&&req.method==='GET')return json(res,200,modelService.publicConfig());
   if(url.pathname==='/api/model/config'&&req.method==='PUT')return json(res,200,modelService.save(await body(req)));
   if(url.pathname==='/api/model/config'&&req.method==='DELETE')return json(res,200,modelService.clear());
-  if(url.pathname==='/api/model/models'&&req.method==='POST')return json(res,200,await modelService.models());
-  if(url.pathname==='/api/model/test'&&req.method==='POST')return json(res,200,await modelService.test());
+  if(url.pathname==='/api/model/models'&&req.method==='POST')return json(res,200,await modelService.models(await body(req,true)));
+  if(url.pathname==='/api/model/test'&&req.method==='POST')return json(res,200,await modelService.test(await body(req,true)));
   if(url.pathname==='/api/model/generate-stream'&&req.method==='POST'){
    const input=await body(req);res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
    const send=value=>{if(!res.destroyed)res.write(JSON.stringify(value)+'\n')};

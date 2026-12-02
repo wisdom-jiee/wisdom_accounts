@@ -6,6 +6,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
  return result as T;
 }
 export interface ModelConfig { baseURL:string; model:string; hasKey:boolean; configured:boolean }
+type ConfigInput = {baseURL:string; model:string; apiKey:string; clearKey:boolean};
 export type GeneratedDraft = Draft & { warnings:string[] };
 async function generateStream(text:string, today:string, accounts:string[], categories:string[], onEvent:(event:{type:string;content?:string;message?:string})=>void):Promise<GeneratedDraft[]> {
  const response=await fetch('/api/model/generate-stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,today,accounts,categories})});
@@ -17,10 +18,10 @@ async function generateStream(text:string, today:string, accounts:string[], cate
 export const api = {
  generateStream,
  config: () => request<ModelConfig>('/api/model/config'),
- saveConfig: (body: {baseURL:string; model:string; apiKey:string; clearKey:boolean}) => request<ModelConfig>('/api/model/config','PUT',body),
+ saveConfig: (body: ConfigInput) => request<ModelConfig>('/api/model/config','PUT',body),
  clearConfig: () => request<ModelConfig>('/api/model/config','DELETE'),
- models: () => request<string[]>('/api/model/models','POST'),
- testModel: () => request<{ok:boolean}>('/api/model/test','POST'),
+ models: (body: ConfigInput) => request<string[]>('/api/model/models','POST',body),
+ testModel: (body: ConfigInput) => request<{ok:boolean}>('/api/model/test','POST',body),
  generate: (text:string, today:string, accounts:string[], categories:string[]) => request<GeneratedDraft[]>('/api/model/generate','POST',{text,today,accounts,categories}),
  list: () => request<Transaction[]>('/api/transactions'),
  create: (records: Transaction[]) => request<Transaction[]>('/api/transactions', 'POST', records),

@@ -6,12 +6,34 @@ module.exports = function(dir) {
  const file = path.join(dir, 'model-config.json');
  function read(){try{return JSON.parse(fs.readFileSync(file,'utf8'))}catch(e){if(e.code==='ENOENT')return {};throw Error('无法读取模型配置')}}
  function publicConfig(){const c=read();return {baseURL:c.baseURL||'',model:c.model||'',hasKey:!!c.apiKey,configured:!!(c.baseURL&&c.model&&c.apiKey)}}
- function save(input){const old=read();if(!input||typeof input!=='object')throw Error('配置无效');const baseURL=String(input.baseURL||'').trim(),model=String(input.model||'').trim();let u;try{u=new URL(baseURL)}catch{throw Error('服务地址无效')}if(!['https:','http:'].includes(u.protocol)||u.username||u.password||u.search||u.hash)throw Error('服务地址无效');if(baseURL.length>1000||model.length>200)throw Error('模型 ID 过长');const apiKey=input.clearKey?'':(input.apiKey||old.apiKey||'');if(typeof apiKey!=='string'||apiKey.length>4096)throw Error('密钥无效');fs.writeFileSync(file,JSON.stringify({baseURL:baseURL.replace(/\/+$/,''),model,apiKey}),{mode:0o600});return publicConfig()}
- function client(){const c=read();if(!c.baseURL||!c.apiKey)throw Error('请先配置服务地址和 API Key');return [new OpenAI({apiKey:c.apiKey,baseURL:c.baseURL,timeout:30000,maxRetries:0}),c]}
+ function resolveConfig(input) {
+  if (!input || typeof input !== 'object') throw Error('配置无效');
+  const old = read();
+  const baseURL = String(input.baseURL || '').trim().replace(/\/+$/, '');
+  const model = String(input.model || '').trim();
+  let url;
+  try { url = new URL(baseURL); } catch { throw Error('服务地址无效'); }
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || baseURL.length > 1000) throw Error('服务地址无效');
+  if (model.length > 200) throw Error('模型 ID 过长');
+  if (old.apiKey && baseURL !== old.baseURL && !input.apiKey && !input.clearKey) throw Error('服务地址已更改，请输入此服务的 API 密钥');
+  const apiKey = input.clearKey ? '' : (input.apiKey || old.apiKey || '');
+  if (typeof apiKey !== 'string' || apiKey.length > 4096) throw Error('密钥无效');
+  return { baseURL, model, apiKey };
+ }
+ function save(input) {
+  const config = resolveConfig(input);
+  const temp = file + '.' + randomUUID() + '.tmp';
+  try {
+   fs.writeFileSync(temp, JSON.stringify(config), {mode: 0o600, flag: 'wx'});
+   fs.renameSync(temp, file);
+  } finally { fs.rmSync(temp, {force: true}); }
+  return publicConfig();
+ }
+ function client(input){const c=input === undefined ? read() : resolveConfig(input);if(!c.baseURL||!c.apiKey)throw Error('请先配置服务地址和 API Key');return [new OpenAI({apiKey:c.apiKey,baseURL:c.baseURL,timeout:30000,maxRetries:0}),c]}
  async function call(fn){try{return await fn()}catch(e){if(e.status===401||e.status===403)throw Error('认证失败，请检查 API Key 和权限');if(e.status===404)throw Error('接口或模型不存在，请检查地址和模型');if(e.status===429)throw Error('请求受限或额度不足，请检查服务商账户');if(e.name==='APIConnectionTimeoutError')throw Error('请求超时，请重试');if(e.status)throw Error(`模型服务请求失败（HTTP ${e.status}）`);throw Error('无法连接模型服务或解析其响应，请检查配置')}}
- async function models(){const [c]=client();return call(async()=>{const list=await c.models.list();return list.data.slice(0,1000).map(x=>x.id).filter(x=>typeof x==='string')})}
- async function completion(messages, onChunk){const [sdk,c]=client();if(!c.model)throw Error('请先配置模型');return call(async()=>{if(onChunk){const stream=await sdk.chat.completions.create({model:c.model,messages,max_tokens:3000,stream:true});let text='';for await(const chunk of stream){const delta=chunk.choices?.[0]?.delta?.content;if(typeof delta==='string'){text+=delta;if(text.length>50000){stream.controller.abort();throw Error('bad response')}onChunk(delta)}}if(!text)throw Error('bad response');return text}const r=await sdk.chat.completions.create({model:c.model,messages,max_tokens:3000});const text=r.choices?.[0]?.message?.content;if(typeof text!=='string'||text.length>50000)throw Error('bad response');return text})}
- async function test(){await completion([{role:'user',content:'回复 OK'}]);return {ok:true}}
+ async function models(input){const [c]=client(input);return call(async()=>{const list=await c.models.list();return list.data.slice(0,1000).map(x=>x.id).filter(x=>typeof x==='string')})}
+ async function completion(messages, onChunk, input){const [sdk,c]=client(input);if(!c.model)throw Error('请先配置模型');return call(async()=>{if(onChunk){const stream=await sdk.chat.completions.create({model:c.model,messages,max_tokens:3000,stream:true});let text='';for await(const chunk of stream){const delta=chunk.choices?.[0]?.delta?.content;if(typeof delta==='string'){text+=delta;if(text.length>50000){stream.controller.abort();throw Error('bad response')}onChunk(delta)}}if(!text)throw Error('bad response');return text}const r=await sdk.chat.completions.create({model:c.model,messages,max_tokens:3000});const text=r.choices?.[0]?.message?.content;if(typeof text!=='string'||text.length>50000)throw Error('bad response');return text})}
+ async function test(input){await completion([{role:'user',content:'回复 OK'}], undefined, input);return {ok:true}}
  async function generate(input, history=[], onChunk){if(!input||typeof input.text!=='string'||!input.text.trim()||input.text.length>10000)throw Error('请输入不超过 10000 字的记账内容');if(!validDate(input.today))throw Error('当前日期无效');if(!Array.isArray(input.accounts)||!Array.isArray(input.categories)||[...input.accounts,...input.categories].some(x=>typeof x!=='string'||x.length>100)||input.accounts.length>100||input.categories.length>100)throw Error('账户或分类无效');
  const unique = values => [...new Set(values.filter(v=>typeof v==='string' && v.trim()).map(v=>v.trim()))];
  const catalog = {categories:unique([...input.categories,...history.map(r=>r.category)]), subcategories:unique(history.map(r=>r.subcategory)), tags:unique(history.flatMap(r=>r.tags||[])), merchants:unique(history.map(r=>r.merchant))};
