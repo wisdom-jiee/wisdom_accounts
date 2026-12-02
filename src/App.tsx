@@ -1,75 +1,240 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, type ModelConfig } from './api';
-import { categories, defaultAccounts, money, today, toDraft, toTransaction, type Draft, type Transaction, type TransactionType } from './types';
+import {
+  categories,
+  defaultAccounts,
+  today,
+  toDraft,
+  toTransaction,
+  type Draft,
+  type Transaction,
+} from './types';
+import type { PageKey } from './lib/ledger';
+import TopNav from './components/TopNav';
+import EditRecordModal from './components/EditRecordModal';
+import RecordPage from './pages/RecordPage';
+import ReviewPage from './pages/ReviewPage';
+import AllRecordsPage from './pages/AllRecordsPage';
+import SettingsPage from './pages/SettingsPage';
 import './style.css';
 
-function Fields({draft, onChange, accounts}: {draft: Draft; onChange: (d: Draft) => void; accounts: string[]}) {
- const set = (key: keyof Draft, value: string) => onChange({...draft, [key]: value});
- const selectOptions = (values: string[], selected: string) => [...new Set([...values, selected].filter(Boolean))];
- return <div className="fields">
-  <div className="field"><label>类型 *<select name="type" value={draft.type} onChange={e => set('type', e.target.value as TransactionType)}><option>支出</option><option>收入</option><option>转账</option></select></label></div>
-  <div className="field"><label>金额 *<input name="amount" type="number" min="0.01" max="999999999" step="0.01" required placeholder="0.00" value={draft.amount} onChange={e=>set('amount',e.target.value)}/></label></div>
-  <div className="field"><label>日期 *<input name="date" type="date" required value={draft.date} onChange={e=>set('date',e.target.value)}/></label></div>
-  <div className="field"><label>账户 *<select name="account" required value={draft.account} onChange={e=>set('account',e.target.value)}><option value="">请选择</option>{selectOptions(accounts,draft.account).map(v=><option key={v}>{v}</option>)}</select></label></div>
-  <div className="field"><label>一级分类{draft.type !== '转账' ? ' *' : ''}<select name="category" value={draft.category} onChange={e=>set('category',e.target.value)}><option value="">请选择</option>{selectOptions(categories,draft.category).map(v=><option key={v}>{v}</option>)}</select></label></div>
-  <div className="field"><label>二级分类<input name="subcategory" placeholder="填写二级分类" value={draft.subcategory} onChange={e=>set('subcategory',e.target.value)}/></label></div>
-  <div className="field"><label>商户 / 对方<input name="merchant" placeholder="例如：瑞幸咖啡" value={draft.merchant} onChange={e=>set('merchant',e.target.value)}/></label></div>
-  {draft.type === '转账' && <div className="field"><label>转入账户 *<select name="toAccount" value={draft.toAccount} onChange={e=>set('toAccount',e.target.value)}><option value="">请选择</option>{selectOptions(accounts,draft.toAccount).map(v=><option key={v}>{v}</option>)}</select></label></div>}
-  <div className="field wide"><label>标签<input name="tags" placeholder="多个标签用逗号分隔" value={draft.tags} onChange={e=>set('tags',e.target.value)}/></label></div>
-  <div className="field wide"><label>备注<input name="note" placeholder="添加一点细节…" value={draft.note} onChange={e=>set('note',e.target.value)}/></label></div>
- </div>;
+function App() {
+  const [records, setRecords] = useState<Transaction[]>([]);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [editing, setEditing] = useState<Draft | null>(null);
+  const [page, setPage] = useState<PageKey>('record');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [config, setConfig] = useState<ModelConfig | null>(null);
+  const [text, setText] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [modelLog, setModelLog] = useState('');
+  const [draftWarnings, setDraftWarnings] = useState<Record<string, string[]>>({});
+
+  useEffect(() => {
+    api.config().then(setConfig).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    api.list().then(setRecords).catch((e) => setError(`无法连接后端：${e.message}`));
+  }, []);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [page]);
+
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(''), 5000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
+  const accounts = useMemo(
+    () => [...new Set([...defaultAccounts, ...records.flatMap((t) => [t.account, t.toAccount]).filter(Boolean)])],
+    [records],
+  );
+
+  const refresh = async () => setRecords(await api.list());
+
+  async function generate() {
+    if (!config?.configured) {
+      setError('请先配置模型');
+      setPage('settings');
+      return;
+    }
+    setGenerating(true);
+    setError('');
+    setMessage('');
+    setModelLog('正在连接模型服务…');
+    try {
+      const result = await api.generateStream(text, today(), accounts, categories, (event) => {
+        if (event.type === 'status') setModelLog(event.message || '');
+        if (event.type === 'delta') {
+          setModelLog(
+            (previous) =>
+              previous +
+              (previous.includes('模型返回：') ? '' : '\n\n模型返回：\n') +
+              (event.content || ''),
+          );
+        }
+      });
+      setDrafts((prev) => [...prev, ...result.map(({ warnings: _warnings, ...draft }) => draft)]);
+      setDraftWarnings((prev) => ({
+        ...prev,
+        ...Object.fromEntries(result.map((d) => [d.id, d.warnings])),
+      }));
+      setModelLog((previous) => previous + '\n\n解析完成，已生成草稿。');
+      setText('');
+      setMessage(`已追加 ${result.length} 条草稿，请检查后保存`);
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : '生成失败';
+      setModelLog((previous) => previous + '\n\n生成失败：' + detail);
+      setError(detail);
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function submitDrafts(e: FormEvent) {
+    e.preventDefault();
+    try {
+      if (!drafts.length) throw new Error('请先添加记录');
+      const values = drafts.map(toTransaction);
+      setBusy(true);
+      await api.create(values);
+      setDrafts([]);
+      setDraftWarnings({});
+      setMessage(`已保存 ${values.length} 条记录`);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '保存失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    try {
+      setBusy(true);
+      await api.update(toTransaction(editing));
+      setEditing(null);
+      await refresh();
+      setMessage('修改已保存');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '保存失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(id: string) {
+    if (!confirm('确定删除这条记录吗？删除后统计会随之更新。')) return;
+    try {
+      await api.remove(id);
+      await refresh();
+      setMessage('记录已删除');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '删除失败');
+    }
+  }
+
+  function backup() {
+    const blob = new Blob([JSON.stringify({ version: 1, records }, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `account-backup-${today()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function changeDraft(next: Draft) {
+    setDrafts((prev) => prev.map((d) => (d.id === next.id ? next : d)));
+  }
+
+  function removeDraft(id: string) {
+    setDrafts((prev) => prev.filter((d) => d.id !== id));
+    setDraftWarnings((prev) => {
+      const { [id]: _removed, ...rest } = prev;
+      return rest;
+    });
+  }
+
+  return (
+    <>
+      <TopNav page={page} onNavigate={setPage} />
+
+      <div className="notice-stack" aria-live="polite">
+        {error && (
+          <div className="notice error" role="alert">
+            <span>{error}</span>
+            <button type="button" aria-label="关闭" onClick={() => setError('')}>
+              ×
+            </button>
+          </div>
+        )}
+        {message && (
+          <div className="notice success" role="status">
+            <span>{message}</span>
+            <button type="button" aria-label="关闭" onClick={() => setMessage('')}>
+              ×
+            </button>
+          </div>
+        )}
+      </div>
+
+      {page === 'record' ? (
+        <main className="record-main">
+          <RecordPage
+            text={text}
+            onTextChange={setText}
+            generating={generating}
+            modelLog={modelLog}
+            configured={Boolean(config?.configured)}
+            drafts={drafts}
+            draftWarnings={draftWarnings}
+            accounts={accounts}
+            busy={busy}
+            onGenerate={generate}
+            onDraftChange={changeDraft}
+            onDraftRemove={removeDraft}
+            onSubmitDrafts={submitDrafts}
+          />
+        </main>
+      ) : (
+        <main className="page-shell">
+          {page === 'all' ? (
+            <AllRecordsPage
+              records={records}
+              onEdit={(t) => setEditing(toDraft(t))}
+              onDelete={remove}
+              onBackup={backup}
+            />
+          ) : page === 'settings' ? (
+            <SettingsPage config={config} onConfig={setConfig} />
+          ) : (
+            <ReviewPage records={records} onEdit={(t) => setEditing(toDraft(t))} onDelete={remove} />
+          )}
+        </main>
+      )}
+
+      {editing && (
+        <EditRecordModal
+          draft={editing}
+          accounts={accounts}
+          busy={busy}
+          onChange={setEditing}
+          onClose={() => setEditing(null)}
+          onSubmit={saveEdit}
+        />
+      )}
+    </>
+  );
 }
-function Records({records, onEdit, onDelete}: {records: Transaction[]; onEdit: (t: Transaction)=>void; onDelete: (id:string)=>void}) {
- if (!records.length) return <div className="empty">还没有符合条件的记录，开始记录你的第一笔吧。</div>;
- return <table className="table"><thead><tr><th>日期</th><th>分类 / 商户</th><th>账户</th><th>标签 / 备注</th><th>金额</th><th>操作</th></tr></thead><tbody>{[...records].sort((a,b)=>b.date.localeCompare(a.date)).map(t=><tr key={t.id}><td>{t.date}</td><td><b>{t.type === '转账' ? '账户转账' : t.category + (t.subcategory ? ' / '+t.subcategory : '')}</b><br/><small>{t.merchant || '—'}</small></td><td>{t.account}{t.type === '转账' ? ' → '+t.toAccount : ''}</td><td>{t.tags.map(tag=><span className="tag" key={tag}>{tag}</span>)} <small>{t.note}</small></td><td className={t.type === '收入' ? 'amount-in' : 'amount-out'}>{t.type === '收入' ? '+' : t.type === '支出' ? '−' : ''}{money(t.amount)}</td><td><button className="action" onClick={()=>onEdit(t)}>编辑</button><button className="action" onClick={()=>onDelete(t.id)}>删除</button></td></tr>)}</tbody></table>;
-}
-function Panel({title, subtitle, values}: {title: string; subtitle:string; values: [string, number][]}) {
- const max = Math.max(...values.map(([,v])=>v), 0);
- return <div className="panel"><h3>{title}</h3><p>{subtitle}</p>{values.length ? values.slice(0,8).map(([key,value])=><div className="barrow" key={key}><div className="barlabel"><span>{key}</span><b>{money(value)}</b></div><div className="bar"><i style={{width: `${max ? value/max*100 : 0}%`}}/></div></div>) : <div className="empty">暂无数据</div>}</div>;
-}
-function group(records: Transaction[], key: (t:Transaction)=>string|string[]): [string,number][] {const totals = new Map<string,number>(); for(const t of records){const value=key(t);for(const name of Array.isArray(value)?value:[value]) if(name)totals.set(name,(totals.get(name)||0)+t.amount)}return [...totals].sort((a,b)=>b[1]-a[1]);}
-function Review({records,onEdit,onDelete}:{records:Transaction[];onEdit:(t:Transaction)=>void;onDelete:(id:string)=>void}) {
- const [period,setPeriod]=useState('month');const [query,setQuery]=useState(''); const d=new Date(); if(period==='last')d.setMonth(1),d.setMonth(d.getMonth()-1);
- const prefix=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
- const filtered=records.filter(t=>(period==='all'||(period==='year'?t.date.startsWith(String(d.getFullYear())):t.date.startsWith(prefix))) && [t.type,t.category,t.subcategory,t.account,t.toAccount,t.merchant,t.note,...t.tags].some(v=>v.toLowerCase().includes(query.toLowerCase())));
- const sum=(type:TransactionType)=>filtered.filter(t=>t.type===type).reduce((n,t)=>n+t.amount,0);const income=sum('收入'),expense=sum('支出'),out=filtered.filter(t=>t.type==='支出');
- return <><div className="heading"><div><div className="eyebrow">A CLEARER PICTURE</div><h1>你的收支，一目了然。</h1><p>从不同角度，看看这段时间的生活。</p></div><div className="filters"><select value={period} onChange={e=>setPeriod(e.target.value)}><option value="month">本月</option><option value="last">上月</option><option value="year">本年</option><option value="all">全部时间</option></select><input placeholder="筛选分类、商户、账户或标签" value={query} onChange={e=>setQuery(e.target.value)}/></div></div><div className="cards"><div className="card highlight"><span>结余 · 收入减支出</span><strong>{money(income-expense)}</strong></div><div className="card"><span>总收入</span><strong>{money(income)}</strong></div><div className="card"><span>总支出</span><strong>{money(expense)}</strong></div></div><div className="review-grid"><Panel title="支出分类" subtitle="钱花在了哪里" values={group(out,t=>t.category+(t.subcategory?' / '+t.subcategory:''))}/><Panel title="支出趋势" subtitle="按月查看支出" values={group(out,t=>t.date.slice(0,7)).sort((a,b)=>a[0].localeCompare(b[0]))}/><Panel title="商户排行" subtitle="常去的地方" values={group(out,t=>t.merchant)}/><Panel title="账户支出" subtitle="钱从哪里流出" values={group(out,t=>t.account)}/><Panel title="标签分析" subtitle="一笔记录可有多个标签，金额可能重叠" values={group(out,t=>t.tags)}/></div><div className="panel review-table"><h3>当前范围的记录 · {filtered.length} 笔</h3><Records records={filtered} onEdit={onEdit} onDelete={onDelete}/></div></>;
-}
-function AllRecords({records,onEdit,onDelete,onBackup}:{records:Transaction[];onEdit:(t:Transaction)=>void;onDelete:(id:string)=>void;onBackup:()=>void}) {
- const [page,setPage]=useState(1);const pageSize=50;const pages=Math.max(1,Math.ceil(records.length/pageSize));const current=Math.min(page,pages);
- const sorted=useMemo(()=>[...records].sort((a,b)=>b.date.localeCompare(a.date)),[records]);
- const visible=sorted.slice((current-1)*pageSize,current*pageSize);
- return <><div className="heading"><div><div className="eyebrow">YOUR RECORDS</div><h1>所有记录</h1><p>按日期从近到远，查看每一笔收支。</p></div><button className="ghost" onClick={onBackup}>↓ 备份数据</button></div><div className="tablebox"><Records records={visible} onEdit={onEdit} onDelete={onDelete}/></div><div className="records-pagination"><span>共 {records.length} 条 · 第 {current} / {pages} 页</span><div><button className="ghost" disabled={current<=1} onClick={()=>setPage(current-1)}>上一页</button><button className="ghost" disabled={current>=pages} onClick={()=>setPage(current+1)}>下一页</button></div></div></>;
-}
-function Settings({config,onConfig}:{config:ModelConfig|null;onConfig:(c:ModelConfig)=>void}) {
- const presets=[{name:'OpenAI',url:'https://api.openai.com/v1'},{name:'DeepSeek',url:'https://api.deepseek.com/v1'}];
- const [mode,setMode]=useState<'provider'|'custom'>(!config?.baseURL||presets.some(p=>p.url===config.baseURL)?'provider':'custom');
- const [baseURL,setBaseURL]=useState(config?.baseURL||presets[0].url);const [model,setModel]=useState(config?.model||'');const [apiKey,setApiKey]=useState('');const [clearKey,setClearKey]=useState(false);const [models,setModels]=useState<string[]>([]);const [status,setStatus]=useState('');const [busy,setBusy]=useState(false);
- async function run(action:()=>Promise<void>){setBusy(true);setStatus('');try{await action()}catch(e){setStatus(e instanceof Error?e.message:'操作失败')}finally{setBusy(false)}}
- async function save(){const c=await api.saveConfig({baseURL,model,apiKey,clearKey});onConfig(c);setApiKey('');setClearKey(false);return c}
- return <><div className="heading"><div><div className="eyebrow">MODEL CONFIGURATION</div><h1>模型设置</h1><p>连接模型服务，让记账更轻松。</p></div></div>
- <section className="model-settings" aria-label="模型配置">
- <div className="model-tabs" role="tablist" aria-label="服务类型"><button type="button" role="tab" aria-selected={mode==='provider'} className={mode==='provider'?'selected':''} onClick={()=>{setMode('provider');setBaseURL(presets[0].url);setModels([])}}>第三方模型提供商</button><button type="button" role="tab" aria-selected={mode==='custom'} className={mode==='custom'?'selected':''} onClick={()=>{setMode('custom');setModels([])}}>自定义模型 API</button></div>
- <p className="model-intro">{mode==='provider'?'从内置目录选择服务商，填写 API 密钥并选择模型。':'连接中转站或自部署服务，填写兼容 OpenAI Chat Completions 的 API 地址和模型。'}</p>
- <div className="model-form">{mode==='provider'?<div className="model-field model-short"><label htmlFor="provider">提供商</label><select id="provider" value={baseURL} onChange={e=>{setBaseURL(e.target.value);setModels([])}}>{presets.map(p=><option key={p.url} value={p.url}>{p.name}</option>)}</select></div>:<><div className="model-field"><label htmlFor="base-url">API 地址</label><input id="base-url" value={baseURL} onChange={e=>{setBaseURL(e.target.value);setModels([])}} placeholder="https://gateway.example/v1"/></div><div className="model-field model-short"><label htmlFor="protocol">API 协议</label><select id="protocol" value="chat" disabled><option value="chat">OpenAI Chat Completions</option></select></div></>}
- <div className="model-field"><label htmlFor="api-key">API 密钥 <span>{config?.hasKey?'（已配置）':'（未配置）'}</span></label><input id="api-key" type="password" autoComplete="off" value={apiKey} onChange={e=>setApiKey(e.target.value)} placeholder={config?.hasKey?'留空保留现有密钥':'输入 API Key'}/><label className="model-check"><input type="checkbox" checked={clearKey} onChange={e=>setClearKey(e.target.checked)}/> 清除已保存密钥</label></div>
- <div className="model-divider"/><div className="model-catalog-head"><label htmlFor="model-id">模型目录</label><button type="button" disabled={busy||!baseURL} onClick={()=>run(async()=>{await save();setModels(await api.models());setStatus('已获取模型列表，请选择或输入模型 ID')})}>获取可用模型</button></div>
- <div className="model-field"><input id="model-id" list="model-list" value={model} onChange={e=>setModel(e.target.value)} placeholder="选择或手动输入模型 ID"/><datalist id="model-list">{models.map(m=><option key={m} value={m}/>)}</datalist><p className="model-hint">{models.length?'已获取 '+models.length+' 个模型，也可以手动输入。':'如果无法获取模型列表，仍可直接输入模型 ID。'}</p></div>
- <p className="model-privacy">记账内容会发送至所配置的模型服务。测试连接会调用模型，可能产生少量费用。</p>
- <div className="model-actions"><button className="model-secondary" type="button" disabled={busy} onClick={()=>run(async()=>{onConfig(await api.clearConfig());setBaseURL(presets[0].url);setMode('provider');setModel('');setApiKey('');setClearKey(false);setModels([]);setStatus('配置已清除')})}>清除配置</button><div><button className="model-secondary" type="button" disabled={busy} onClick={()=>run(async()=>{await save();await api.testModel();setStatus('连接成功')})}>测试连接</button><button className="model-primary" type="button" disabled={busy} onClick={()=>run(async()=>{await save();setStatus('配置已保存')})}>{busy?'处理中…':'保存'}</button></div></div>{status&&<p className="model-status" role="status">{status}</p>}
- </div></section></>;
-}
-function App(){
- const [records,setRecords]=useState<Transaction[]>([]);const [drafts,setDrafts]=useState<Draft[]>([]);const [editing,setEditing]=useState<Draft|null>(null);const [page,setPage]=useState<'record'|'review'|'all'|'settings'>('record');const [error,setError]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);
- const [config,setConfig]=useState<ModelConfig|null>(null);const [text,setText]=useState('');const [generating,setGenerating]=useState(false);const [modelLog,setModelLog]=useState('');const [draftWarnings,setDraftWarnings]=useState<Record<string,string[]>>({});
- useEffect(()=>{api.config().then(setConfig).catch(()=>{})},[]);
- async function generate(){if(!config?.configured){setError('请先配置模型');setPage('settings');return}setGenerating(true);setError('');setModelLog('正在连接模型服务…');try{const result=await api.generateStream(text,today(),accounts,categories,event=>{if(event.type==='status')setModelLog(event.message||'');if(event.type==='delta')setModelLog(previous=>previous+(previous.includes('模型返回：')?'':'\n\n模型返回：\n')+(event.content||''))});setDrafts(prev=>[...prev,...result.map(({warnings: _warnings,...draft})=>draft)]);setDraftWarnings(prev=>({...prev,...Object.fromEntries(result.map(d=>[d.id,d.warnings]))}));setModelLog(previous=>previous+'\n\n解析完成，已生成草稿。');setMessage(`已追加 ${result.length} 条草稿，请检查后保存`)}catch(e){const detail=e instanceof Error?e.message:'生成失败';setModelLog(previous=>previous+'\n\n生成失败：'+detail);setError(detail)}finally{setGenerating(false)}}
- const refresh=async()=>setRecords(await api.list());useEffect(()=>{api.list().then(setRecords).catch(e=>setError(`无法连接后端：${e.message}`))},[]);
- const accounts=useMemo(()=>[...new Set([...defaultAccounts,...records.flatMap(t=>[t.account,t.toAccount]).filter(Boolean)])],[records]);
- async function submit(e:FormEvent){e.preventDefault();try{if(!drafts.length)throw new Error('请先添加记录');const values=drafts.map(toTransaction);setBusy(true);await api.create(values);setDrafts([]);setMessage(`已保存 ${values.length} 条记录`);await refresh()}catch(e){setError(e instanceof Error?e.message:'保存失败')}finally{setBusy(false)}}
- async function saveEdit(e:FormEvent){e.preventDefault();if(!editing)return;try{setBusy(true);await api.update(toTransaction(editing));setEditing(null);await refresh();setMessage('修改已保存')}catch(e){setError(e instanceof Error?e.message:'保存失败')}finally{setBusy(false)}}
- async function remove(id:string){if(!confirm('确定删除这条记录吗？删除后统计会随之更新。'))return;try{await api.remove(id);await refresh();setMessage('记录已删除')}catch(e){setError(e instanceof Error?e.message:'删除失败')}}
- function backup(){const blob=new Blob([JSON.stringify({version:1,records},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`account-backup-${today()}.json`;a.click();URL.revokeObjectURL(url)}
- return <><header><div className="brand"><b>◒</b><span>account<small>PERSONAL FINANCE</small></span></div><nav><button className={page==='record'?'active':''} onClick={()=>setPage('record')}>记一笔</button><button className={page==='review'?'active':''} onClick={()=>setPage('review')}>收支复盘</button><button className={page==='all'?'active':''} onClick={()=>setPage('all')}>所有记录</button><button className={page==='settings'?'active':''} onClick={()=>setPage('settings')}>模型设置</button></nav></header><main>{error&&<div className="notice" role="alert">{error} <button onClick={()=>setError('')}>关闭</button></div>}{message&&<div className="notice" role="status">{message} <button onClick={()=>setMessage('')}>关闭</button></div>}{page==='record'?<><div className="heading"><div><div className="eyebrow">YOUR PERSONAL LEDGER</div><h1>把生活，记得清楚一点。</h1><p>记录每一笔收支，让钱的去向有迹可循。</p></div></div><div className="entry"><h2>用文字记账</h2><p>描述一笔或多笔收支，生成的草稿会追加到下方；检查后再保存。</p><textarea aria-label="记账内容" rows={4} maxLength={10000} value={text} onChange={e=>setText(e.target.value)} placeholder="例如：昨天用微信买午饭花了28元"/>{modelLog&&<div className="model-log" role="status" aria-live="polite"><div className="model-log-title">模型响应 {generating&&<span className="model-log-indicator">处理中</span>}</div><pre>{modelLog}</pre></div>}<div className="formfoot"><span>{!config?.configured?'请先在模型设置中配置服务':''}</span><button type="button" className="primary" disabled={generating||!text.trim()} onClick={generate}>{generating?'正在生成…':'生成记录'}</button></div></div>{drafts.length>0&&<form onSubmit={submit}>{drafts.map((draft,i)=><div className="entry" key={draft.id}><div className="entry-top"><strong>新记录 {i+1}</strong><button type="button" className="remove" title="移除这一条" onClick={()=>setDrafts(drafts.filter(d=>d.id!==draft.id))}>×</button></div>{draftWarnings[draft.id]?.length>0&&<p className="notice">{draftWarnings[draft.id].join('；')}</p>}<Fields draft={draft} accounts={accounts} onChange={v=>setDrafts(drafts.map(d=>d.id===v.id?v:d))}/></div>)}<div className="formfoot"><span>请检查并补全生成的记录</span><button className="primary" disabled={busy}>保存记录</button></div></form>}</>:page==='all'?<AllRecords records={records} onEdit={t=>setEditing(toDraft(t))} onDelete={remove} onBackup={backup}/>:page==='settings'?<Settings config={config} onConfig={setConfig}/>:<Review records={records} onEdit={t=>setEditing(toDraft(t))} onDelete={remove}/>}</main>{editing&&<div className="modal-backdrop" onClick={()=>setEditing(null)}><div className="modal" role="dialog" aria-modal="true" aria-label="编辑记录" onClick={e=>e.stopPropagation()}><h2>编辑记录</h2><form onSubmit={saveEdit}><Fields draft={editing} accounts={accounts} onChange={setEditing}/><div className="formfoot"><button className="ghost" type="button" onClick={()=>setEditing(null)}>取消</button><button className="primary" disabled={busy}>保存修改</button></div></form></div></div>}</>;
-}
+
 export default App;
