@@ -8,8 +8,8 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
 export interface ModelConfig { baseURL:string; model:string; hasKey:boolean; configured:boolean }
 type ConfigInput = {baseURL:string; model:string; apiKey:string; clearKey:boolean};
 export type GeneratedDraft = Draft & { warnings:string[] };
-async function generateStream(text:string, today:string, accounts:string[], categories:string[], onEvent:(event:{type:string;content?:string;message?:string})=>void):Promise<GeneratedDraft[]> {
- const response=await fetch('/api/model/generate-stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,today,accounts,categories})});
+async function generateStream(text:string, today:string, categories:string[], onEvent:(event:{type:string;content?:string;message?:string})=>void):Promise<GeneratedDraft[]> {
+ const response=await fetch('/api/model/generate-stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,today,categories})});
  if(!response.ok||!response.body)throw new Error('无法连接生成服务');
  const reader=response.body.getReader(), decoder=new TextDecoder();let buffer='', result:GeneratedDraft[]|undefined;
  const processLine=(line:string)=>{if(!line.trim())return;const event=JSON.parse(line);if(event.type==='error')throw new Error(event.message||'生成失败');if(event.type==='result')result=event.drafts;else onEvent(event)};
@@ -22,7 +22,7 @@ export const api = {
  clearConfig: () => request<ModelConfig>('/api/model/config','DELETE'),
  models: (body: ConfigInput) => request<string[]>('/api/model/models','POST',body),
  testModel: (body: ConfigInput) => request<{ok:boolean}>('/api/model/test','POST',body),
- generate: (text:string, today:string, accounts:string[], categories:string[]) => request<GeneratedDraft[]>('/api/model/generate','POST',{text,today,accounts,categories}),
+ generate: (text:string, today:string, categories:string[]) => request<GeneratedDraft[]>('/api/model/generate','POST',{text,today,categories}),
  list: () => request<Transaction[]>('/api/transactions'),
  create: (records: Transaction[]) => request<Transaction[]>('/api/transactions', 'POST', records),
  update: (record: Transaction) => request<Transaction>(`/api/transactions/${encodeURIComponent(record.id)}`, 'PUT', record),

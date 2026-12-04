@@ -13,22 +13,21 @@ db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS transactions (
  category TEXT NOT NULL DEFAULT '', subcategory TEXT NOT NULL DEFAULT '', merchant TEXT NOT NULL DEFAULT '',
  to_account TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT ''
 ); CREATE INDEX IF NOT EXISTS transactions_date ON transactions(date);`);
-const insert = db.prepare('INSERT INTO transactions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-const update = db.prepare('UPDATE transactions SET type=?, amount=?, date=?, account=?, category=?, subcategory=?, merchant=?, to_account=?, tags=?, note=? WHERE id=?');
+const insert = db.prepare('INSERT INTO transactions (id,type,amount,date,account,category,subcategory,to_account,tags,note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+const update = db.prepare('UPDATE transactions SET type=?, amount=?, date=?, account=?, category=?, subcategory=?, to_account=?, tags=?, note=? WHERE id=?');
 function validate(x) {
  if (!x || typeof x !== 'object' || !['收入','支出','转账'].includes(x.type)) throw Error('交易类型无效');
  if (!Number.isSafeInteger(x.amount) || x.amount <= 0 || x.amount > 99999999900) throw Error('金额无效');
  if (typeof x.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x.date) || !Number.isFinite(Date.parse(x.date)) || new Date(x.date).toISOString().slice(0,10) !== x.date) throw Error('日期无效');
- for (const k of ['account','category','subcategory','merchant','toAccount','note']) if (x[k] != null && (typeof x[k] !== 'string' || x[k].length > 1000)) throw Error('字段无效：'+k);
+ for (const k of ['account','category','subcategory','toAccount','note']) if (x[k] != null && (typeof x[k] !== 'string' || x[k].length > 1000)) throw Error('字段无效：'+k);
  const clean = k => (x[k] || '').trim();
- if (!clean('account') || (x.type !== '转账' && !clean('category'))) throw Error('账户和分类不能为空');
- if (x.type === '转账' && (!clean('toAccount') || clean('account') === clean('toAccount'))) throw Error('转账账户无效');
+ if (x.type !== '转账' && !clean('category')) throw Error('分类不能为空');
  if (!Array.isArray(x.tags) || x.tags.length > 100 || x.tags.some(t => typeof t !== 'string' || t.length > 100)) throw Error('标签无效');
  const id = x.id || randomUUID(); if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(id)) throw Error('记录 ID 无效');
- return {id,type:x.type,amount:x.amount,date:x.date,account:clean('account'),category:clean('category'),subcategory:clean('subcategory'),merchant:clean('merchant'),toAccount:clean('toAccount'),tags:[...new Set(x.tags.map(t=>t.trim()).filter(Boolean))],note:clean('note')};
+ return {id,type:x.type,amount:x.amount,date:x.date,account:clean('account'),category:clean('category'),subcategory:clean('subcategory'),toAccount:clean('toAccount'),tags:[...new Set(x.tags.map(t=>t.trim()).filter(Boolean))],note:clean('note')};
 }
-function values(x){return [x.type,x.amount,x.date,x.account,x.category,x.subcategory,x.merchant,x.toAccount,JSON.stringify(x.tags),x.note]}
-function readAll(){return db.prepare('SELECT * FROM transactions ORDER BY date DESC, rowid DESC').all().map(x=>({id:x.id,type:x.type,amount:x.amount,date:x.date,account:x.account,category:x.category,subcategory:x.subcategory,merchant:x.merchant,toAccount:x.to_account,tags:JSON.parse(x.tags),note:x.note}))}
+function values(x){return [x.type,x.amount,x.date,x.account,x.category,x.subcategory,x.toAccount,JSON.stringify(x.tags),x.note]}
+function readAll(){return db.prepare('SELECT * FROM transactions ORDER BY date DESC, rowid DESC').all().map(x=>({id:x.id,type:x.type,amount:x.amount,date:x.date,account:x.account,category:x.category,subcategory:x.subcategory,toAccount:x.to_account,tags:JSON.parse(x.tags),note:x.note}))}
 function atomic(fn){db.exec('BEGIN IMMEDIATE');try{fn();db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}}
 function json(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value))}
 async function body(req, optional=false){let chunks=[],size=0;for await (const chunk of req){size+=chunk.length;if(size>5*1024*1024)throw Error('请求过大');chunks.push(chunk)}if(optional && size===0)return undefined;try{return JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw Error('JSON 格式无效')}}

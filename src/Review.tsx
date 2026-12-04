@@ -2,8 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { money, today, type Transaction, type TransactionType } from './types';
 import './review.css';
 
-type Dimension = '分类' | '二级分类' | '账户' | '商户' | '标签' | '日期';
-const dimensions: Dimension[] = ['分类', '二级分类', '账户', '商户', '标签', '日期'];
+type Dimension = '分类' | '二级分类' | '标签' | '日期';
+const dimensions: Dimension[] = ['分类', '二级分类', '标签', '日期'];
 const types: TransactionType[] = ['支出', '收入', '转账'];
 const monthOf = (date: Date) => date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0');
 
@@ -11,8 +11,6 @@ function keys(t: Transaction, dimension: Dimension, daily: boolean): string[] {
   switch (dimension) {
     case '分类': return [t.type === '转账' ? '账户转账' : t.category || '未分类'];
     case '二级分类': return [t.type === '转账' ? '账户转账' : (t.category || '未分类') + ' / ' + (t.subcategory || '未分子类')];
-    case '账户': return [t.type === '转账' ? t.account + ' → ' + t.toAccount : t.account];
-    case '商户': return [t.merchant || '未填商户'];
     case '标签': return t.tags.length ? [...new Set(t.tags)] : ['无标签'];
     case '日期': return [daily ? t.date : t.date.slice(0, 7)];
   }
@@ -51,7 +49,7 @@ export function Review({ records, renderRecords }: {
   const active = groups.has(selection) ? selection : '';
   const needle = query.trim().toLocaleLowerCase();
   const visible = typed.filter(t => (!active || keys(t, dimension, daily).includes(active)) &&
-    [t.date, t.category, t.subcategory, t.account, t.toAccount, t.merchant, t.note, ...t.tags]
+    [t.date, t.category, t.subcategory, t.note, ...t.tags]
       .some(value => value.toLocaleLowerCase().includes(needle))).sort((a, b) => b.date.localeCompare(a.date));
   const subtotal = visible.reduce((sum, t) => sum + t.amount, 0);
   function resetDetails() { setSelection(''); setQuery(''); setLimit(25); }
@@ -65,7 +63,7 @@ export function Review({ records, renderRecords }: {
       </select></label>
     </div>
     <section className="statement" aria-label="期间收支概览">
-      <div className="balance"><span>期间结余</span><strong>{money(sums.收入 - sums.支出)}</strong>
+      <div className="balance"><span>已记录收支差额</span><strong>{money(sums.收入 - sums.支出)}</strong>
         <small>{prefix || '全部时间'} · 共 {scoped.length} 笔记录</small></div>
       {(['收入', '支出'] as const).map(k => <div key={k} className="statement-figure">
         <span>总{k}</span><strong>{money(sums[k])}</strong></div>)}
@@ -94,7 +92,7 @@ export function Review({ records, renderRecords }: {
       <section className="detail">
         <div className="review-section-title"><div><h2>{type}明细</h2>
           <p aria-live="polite">{active || '全部' + type} · {visible.length} 笔 · {money(subtotal)}</p></div>
-          <input type="search" aria-label="搜索明细" placeholder="搜商户、分类、标签或备注" value={query}
+          <input type="search" aria-label="搜索明细" placeholder="搜分类、标签或备注" value={query}
             onChange={e => { setQuery(e.target.value); setLimit(25); }}/></div>
         {visible.length > 0 ? <div className="review-rows" key={[type, dimension, active, period].join('/')} >{renderRecords(visible.slice(0, limit))}</div>
           : <div className="review-blank">{query ? '没有找到匹配记录' : '所选范围内没有' + type + '记录'}

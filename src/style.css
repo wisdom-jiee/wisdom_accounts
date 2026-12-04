@@ -118,11 +118,11 @@ input[type=checkbox] { accent-color: var(--accent); }
 .draft-heading small { color: var(--muted); margin-left: 6px; font: 400 13px system-ui; }
 .draft-foot { justify-content: flex-end; border-top: 1px solid var(--rule); }
 .draft-scroll { overflow-x: auto; }
-.draft-list { min-width: 870px; padding: 4px 12px; }
+.draft-list { min-width: 760px; padding: 4px 12px; }
 .draft-list.has-transfers { min-width: 960px; }
 .draft-line { display: flex; align-items: flex-end; gap: 4px; padding: 6px 0; }
 .draft-line + .draft-line { border-top: 1px solid var(--rule); }
-.draft-line .fields { flex: 1; min-width: 0; gap: 6px; grid-template-columns: 64px 72px 122px minmax(74px,.7fr) minmax(82px,.85fr) minmax(76px,.85fr) minmax(86px,1.2fr) var(--transfer-track,) minmax(76px,.9fr) minmax(92px,1.45fr); }
+.draft-line .fields { flex: 1; min-width: 0; gap: 6px; grid-template-columns: 64px 72px 122px minmax(82px,.85fr) minmax(76px,.85fr) minmax(76px,.9fr) minmax(92px,1.45fr); }
 .has-transfers { --transfer-track: minmax(78px,.75fr); }
 .draft-line .field { min-width: 0; }
 .draft-line .field-name { display: block; font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; margin-bottom: 5px; }
@@ -131,7 +131,7 @@ input[type=checkbox] { accent-color: var(--accent); }
 .unused-account small { display: grid; height: 34px; align-items: center; color: var(--muted); }
 .draft-line .remove { width: 28px; height: 34px; font-size: 18px; }
 @media(max-width:700px) {
-  .draft-list, .draft-list.has-transfers { min-width: 0; }
+  .draft-list { min-width: 0; }
   .draft-line { position: relative; padding: 12px 28px 12px 0; }
   .draft-line .fields { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
   .draft-line:not(:first-child) .field-name { position: static; width: auto; height: auto; clip-path: none; }
