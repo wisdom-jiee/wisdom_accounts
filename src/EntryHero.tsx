@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { personaImage } from './assets/persona';
+import personaImage from './assets/hero-still.jpg';
 import HeroVideo from './HeroVideo';
 
 interface Props {
