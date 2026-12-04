@@ -57,6 +57,15 @@ const server=http.createServer(async(req,res)=>{try{
   return json(res,404,{error:'接口不存在'});
  }
  if(req.method!=='GET')return json(res,405,{error:'不支持的请求'});
+ const videos = new Set(['待机 A.mp4','待机 B.mp4','待机 C.mp4','待机 D.mp4','生成中 E.mp4','生成中 F.mp4','生成失败 G.mp4']);
+ if (url.pathname.startsWith('/homepage-videos/')) {
+  const name = decodeURIComponent(url.pathname.slice('/homepage-videos/'.length));
+  if (!videos.has(name)) return json(res,404,{error:'未找到'});
+  const videoPath = path.join(__dirname,'dist','homepage-videos',name);
+  if (!fs.existsSync(videoPath)) return json(res,404,{error:'未找到'});
+  res.writeHead(200,{'Content-Type':'video/mp4','Content-Length':fs.statSync(videoPath).size,'Cache-Control':'public, max-age=3600','X-Content-Type-Options':'nosniff'});
+  return fs.createReadStream(videoPath).pipe(res);
+ }
  const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
  if (!(file === 'index.html' || /^assets\/[a-zA-Z0-9_-]+\.(js|css)$/.test(file))) return json(res,404,{error:'未找到'});
  const fullPath=path.join(__dirname,'dist',file); if(!fs.existsSync(fullPath)) return json(res,404,{error:'前端尚未构建，请运行 npm run build'});

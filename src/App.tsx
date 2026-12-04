@@ -69,6 +69,8 @@ function transitionEntry(update: () => void) {
 function App(){
  const [records,setRecords]=useState<Transaction[]>([]);const [drafts,setDrafts]=useState<Draft[]>([]);const [editing,setEditing]=useState<Draft|null>(null);const [page,setPage]=useState<PageKey>('record');const [error,setError]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);
  const [config,setConfig]=useState<ModelConfig|null>(null);const [text,setText]=useState('');const [generating,setGenerating]=useState(false);const [adding,setAdding]=useState(false);
+ const [generationError,setGenerationError] = useState('');
+ const [failureCount,setFailureCount] = useState(0);
  const [configError,setConfigError] = useState(false);
  const [configAttempt,setConfigAttempt] = useState(0);
  useEffect(()=>{
@@ -82,7 +84,7 @@ function App(){
  async function generate() {
    if (!config) return;
    if (!config.configured) { setError('请先配置模型'); setPage('settings'); return; }
-   setGenerating(true); setError(''); setMessage('');
+   setGenerating(true); setError(''); setGenerationError(''); setMessage('');
    try {
      const result = await api.generate(text, today(), accounts, categories);
      transitionEntry(() => {
@@ -91,7 +93,8 @@ function App(){
      });
    } catch (e) {
      setGenerating(false);
-     setError(e instanceof Error ? e.message : '生成失败');
+     setGenerationError('生成失败：'+(e instanceof Error ? e.message : '请重试'));
+     setFailureCount(n=>n+1);
    }
  }
  const refresh=async()=>setRecords(await api.list());useEffect(()=>{api.list().then(setRecords).catch(e=>setError(`无法连接后端：${e.message}`))},[]);
@@ -101,7 +104,7 @@ function App(){
  async function remove(id:string){if(!confirm('确定删除这条记录吗？删除后统计会随之更新。'))return;try{await api.remove(id);await refresh();setMessage('记录已删除')}catch(e){setError(e instanceof Error?e.message:'删除失败')}}
  function backup(){const blob=new Blob([JSON.stringify({version:1,records},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`account-backup-${today()}.json`;a.click();URL.revokeObjectURL(url)}
  return <><TopNav page={page} onNavigate={setPage}/><main key={page} className={'page-'+page+(page==='record' && (!drafts.length || adding) ? ' showing-hero' : '')}>{error&&<div className="notice" role="alert">{error} <button onClick={()=>setError('')}>关闭</button></div>}{message&&<div className="notice" role="status">{message} <button onClick={()=>setMessage('')}>关闭</button></div>}{page==='record'?<>{!drafts.length || adding ? <EntryHero
-   text={text} setText={setText} generating={generating} ready={!!config} onGenerate={generate}
+   text={text} setText={setText} generating={generating} ready={!!config} error={generationError} failureCount={failureCount} onGenerate={generate}
    onReturn={drafts.length ? ()=>setAdding(false) : undefined}
    status={!config ? configNotice : !config.configured ? <button className="action" onClick={()=>setPage('settings')}>配置模型服务 →</button> : null}
  /> : <form className="draft-sheet" onSubmit={submit}>

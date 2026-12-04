@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { personaImage } from './assets/persona';
+import HeroVideo from './HeroVideo';
 
 interface Props {
   text: string;
@@ -9,9 +10,11 @@ interface Props {
   onGenerate: () => void;
   onReturn?: () => void;
   status: ReactNode;
+  error: string;
+  failureCount: number;
 }
 
-export default function EntryHero({text, setText, generating, ready, onGenerate, onReturn, status}: Props) {
+export default function EntryHero({text, setText, generating, ready, onGenerate, onReturn, status, error, failureCount}: Props) {
   const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     if (!input.current) return;
@@ -21,8 +24,8 @@ export default function EntryHero({text, setText, generating, ready, onGenerate,
   const canGenerate = ready && !generating && !!text.trim();
   return <section className={'hero' + (generating ? ' is-generating' : '')} aria-label="记一笔">
     <img className="hero-persona" src={personaImage} alt="" draggable={false}/>
+    <HeroVideo generating={generating} failureCount={failureCount}/>
     <div className="hero-shade" aria-hidden="true"/>
-    <div className="hero-scan" aria-hidden="true"/>
     <div className="hero-content">
       <h1 className="hero-question">What did you pay for today?</h1>
       <form className="composer" onSubmit={e => { e.preventDefault(); if (canGenerate) onGenerate(); }}>
@@ -36,6 +39,7 @@ export default function EntryHero({text, setText, generating, ready, onGenerate,
           }}/>
         <button className="composer-button" type="submit" disabled={!canGenerate}>{generating ? '正在生成…' : '记录'}</button>
       </form>
+      {error && <p className="hero-error" role="alert">{error}</p>}
       {(status || onReturn) && <div id="entry-hint" className="hero-status">{status}
         {onReturn && <button type="button" className="action" onClick={onReturn} disabled={generating}>返回草稿</button>}
       </div>}
