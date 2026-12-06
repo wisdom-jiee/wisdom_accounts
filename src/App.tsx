@@ -6,6 +6,7 @@ import './style.css';
 import EntryHero from './EntryHero';
 import TopNav, {type PageKey} from './components/TopNav';
 import { Review } from './Review';
+import Dashboard from './Dashboard';
 
 function Fields({draft, onChange}: {draft: Draft; onChange: (d: Draft) => void}) {
  const set = (key: keyof Draft, value: string) => onChange({...draft, [key]: value});
@@ -117,6 +118,6 @@ function App(){
      </div>)}
    </div></div>
    <div className="draft-foot"><button className="primary" disabled={busy}>{busy?'正在保存…':'保存记录'}</button></div>
- </form>}</>:page==='all'?<AllRecords records={records} onEdit={t=>setEditing(toDraft(t))} onDelete={remove} onBackup={backup}/>:page==='settings'?(config ? <Settings config={config} onConfig={setConfig}/> : <><div className="heading"><h1>模型设置</h1></div>{configNotice}</>):<Review renderRecords={(rows)=><Records records={rows} onEdit={t=>setEditing(toDraft(t))} onDelete={remove}/>} records={records}/>}</main>{editing&&<div className="modal-backdrop" onClick={()=>setEditing(null)}><div className="modal" role="dialog" aria-modal="true" aria-label="编辑记录" onClick={e=>e.stopPropagation()}><h2>编辑记录</h2><form onSubmit={saveEdit}><Fields draft={editing} onChange={setEditing}/><div className="formfoot"><button className="ghost" type="button" onClick={()=>setEditing(null)}>取消</button><button className="primary" disabled={busy}>保存修改</button></div></form></div></div>}</>;
+ </form>}</>:page==='dashboard'?<Dashboard records={records}/>:page==='all'?<AllRecords records={records} onEdit={t=>setEditing(toDraft(t))} onDelete={remove} onBackup={backup}/>:page==='settings'?(config ? <Settings config={config} onConfig={setConfig}/> : <><div className="heading"><h1>模型设置</h1></div>{configNotice}</>):<Review renderRecords={(rows)=><Records records={rows} onEdit={t=>setEditing(toDraft(t))} onDelete={remove}/>} records={records}/>}</main>{editing&&<div className="modal-backdrop" onClick={()=>setEditing(null)}><div className="modal" role="dialog" aria-modal="true" aria-label="编辑记录" onClick={e=>e.stopPropagation()}><h2>编辑记录</h2><form onSubmit={saveEdit}><Fields draft={editing} onChange={setEditing}/><div className="formfoot"><button className="ghost" type="button" onClick={()=>setEditing(null)}>取消</button><button className="primary" disabled={busy}>保存修改</button></div></form></div></div>}</>;
 }
 export default App;

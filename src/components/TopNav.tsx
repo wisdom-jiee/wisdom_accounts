@@ -1,7 +1,8 @@
-export type PageKey = 'record' | 'review' | 'all' | 'settings';
+export type PageKey = 'record' | 'dashboard' | 'review' | 'all' | 'settings';
 
 const items: { key: PageKey; label: string }[] = [
   { key: 'record', label: '记一笔' },
+  { key: 'dashboard', label: '数据看板' },
   { key: 'review', label: '收支复盘' },
   { key: 'all', label: '所有记录' },
   { key: 'settings', label: '模型设置' },
