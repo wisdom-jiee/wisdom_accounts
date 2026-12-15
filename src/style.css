@@ -69,8 +69,8 @@ input[name=amount]::-webkit-inner-spin-button { -webkit-appearance: none; }
 .table tr:last-child td { border: 0; }
 .table th { background: var(--tint); color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .table tbody tr:hover { background: #f4f8fb; }
-.table th:nth-child(5), .table td:nth-child(5) { text-align: right; white-space: nowrap; }
-.table td:last-child { white-space: nowrap; }
+.table th:last-child, .table td:last-child { text-align: right; white-space: nowrap; }
+.table td:first-child, .table td:nth-last-child(2) { white-space: nowrap; }
 .table b, .amount-out, .amount-in { font-weight: 550; }
 .amount-in { color: var(--income); }
 .tag { display: inline-block; border: 1px solid var(--line); color: var(--muted); padding: 2px 5px; border-radius: 3px; font-size: 12px; margin: 2px; }
@@ -118,11 +118,11 @@ input[type=checkbox] { accent-color: var(--accent); }
 .draft-heading small { color: var(--muted); margin-left: 6px; font: 400 13px system-ui; }
 .draft-foot { justify-content: flex-end; border-top: 1px solid var(--rule); }
 .draft-scroll { overflow-x: auto; }
-.draft-list { min-width: 760px; padding: 4px 12px; }
+.draft-list { min-width: 850px; padding: 4px 12px; }
 .draft-list.has-transfers { min-width: 960px; }
 .draft-line { display: flex; align-items: flex-end; gap: 4px; padding: 6px 0; }
 .draft-line + .draft-line { border-top: 1px solid var(--rule); }
-.draft-line .fields { flex: 1; min-width: 0; gap: 6px; grid-template-columns: 64px 72px 122px minmax(82px,.85fr) minmax(76px,.85fr) minmax(76px,.9fr) minmax(92px,1.45fr); }
+.draft-line .fields { flex: 1; min-width: 0; gap: 6px; grid-template-columns: 64px 72px 122px minmax(110px,1.25fr) minmax(82px,.85fr) minmax(76px,.85fr) minmax(76px,.9fr) minmax(92px,1.45fr); }
 .has-transfers { --transfer-track: minmax(78px,.75fr); }
 .draft-line .field { min-width: 0; }
 .draft-line .field-name { display: block; font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; margin-bottom: 5px; }
@@ -130,12 +130,13 @@ input[type=checkbox] { accent-color: var(--accent); }
 .draft-line input, .draft-line select { height: 34px; margin: 0; padding: 4px 5px; font-size: 13px; }
 .unused-account small { display: grid; height: 34px; align-items: center; color: var(--muted); }
 .draft-line .remove { width: 28px; height: 34px; font-size: 18px; }
-@media(max-width:700px) {
+@media(max-width:850px) {
   .draft-list { min-width: 0; }
   .draft-line { position: relative; padding: 12px 28px 12px 0; }
   .draft-line .fields { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
   .draft-line:not(:first-child) .field-name { position: static; width: auto; height: auto; clip-path: none; }
-  .draft-line .field:has([name=date]) { grid-column: span 2; }
+  .draft-line .field:has([name=date]), .draft-line .field:has([name=name]) { grid-column: span 2; }
+  .draft-line .field:has([name=type]), .draft-line .field:has([name=name]) { order: -1; }
   .draft-line .unused-account { display: none; }
   .draft-line .remove { position: absolute; top: 12px; right: -3px; }
 }

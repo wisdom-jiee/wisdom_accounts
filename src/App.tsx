@@ -15,6 +15,7 @@ function Fields({draft, onChange}: {draft: Draft; onChange: (d: Draft) => void})
   <div className="field"><label><span className="field-name">类型 *</span><select name="type" value={draft.type} onChange={e => set('type', e.target.value as TransactionType)}><option>支出</option><option>收入</option>{draft.type === '转账' && <option>转账</option>}</select></label></div>
   <div className="field"><label><span className="field-name">金额 *</span><input name="amount" type="number" min="0.01" max="999999999" step="0.01" required placeholder="0.00" value={draft.amount} onChange={e=>set('amount',e.target.value)}/></label></div>
   <div className="field"><label><span className="field-name">日期 *</span><input name="date" type="date" required value={draft.date} onChange={e=>set('date',e.target.value)}/></label></div>
+  <div className="field"><label><span className="field-name">交易名称 *</span><input name="name" required maxLength={1000} placeholder="如袜子、午饭" value={draft.name} onChange={e=>set('name',e.target.value)}/></label></div>
   <div className="field"><label><span className="field-name">一级分类{draft.type !== '转账' ? ' *' : ''}</span><select name="category" required={draft.type !== '转账'} value={draft.category} onChange={e=>set('category',e.target.value)}><option value="">请选择</option>{selectOptions(categories,draft.category).map(v=><option key={v}>{v}</option>)}</select></label></div>
   <div className="field"><label><span className="field-name">二级分类</span><input name="subcategory" placeholder="填写二级分类" value={draft.subcategory} onChange={e=>set('subcategory',e.target.value)}/></label></div>
   <div className="field wide"><label><span className="field-name">标签</span><input name="tags" placeholder="多个标签用逗号分隔" value={draft.tags} onChange={e=>set('tags',e.target.value)}/></label></div>
@@ -23,7 +24,7 @@ function Fields({draft, onChange}: {draft: Draft; onChange: (d: Draft) => void})
 }
 function Records({records, onEdit, onDelete}: {records: Transaction[]; onEdit: (t: Transaction)=>void; onDelete: (id:string)=>void}) {
  if (!records.length) return <div className="empty">账本暂无记录</div>;
- return <table className="table"><thead><tr><th>日期</th><th>分类</th><th>标签 / 备注</th><th>金额</th><th>操作</th></tr></thead><tbody>{[...records].sort((a,b)=>b.date.localeCompare(a.date)).map(t=><tr key={t.id}><td>{t.date}</td><td><b>{t.type === '转账' ? '账户转账' : t.category + (t.subcategory ? ' / '+t.subcategory : '')}</b></td><td>{t.tags.map(tag=><span className="tag" key={tag}>{tag}</span>)} <small>{t.note}</small></td><td className={t.type === '收入' ? 'amount-in' : 'amount-out'}>{t.type === '收入' ? '+' : t.type === '支出' ? '−' : ''}{money(t.amount)}</td><td><button className="action" onClick={()=>onEdit(t)}>编辑</button><button className="action" onClick={()=>onDelete(t.id)}>删除</button></td></tr>)}</tbody></table>;
+ return <table className="table"><thead><tr><th>日期</th><th>交易名称</th><th>分类</th><th>标签 / 备注</th><th>金额</th><th>操作</th></tr></thead><tbody>{[...records].sort((a,b)=>b.date.localeCompare(a.date)).map(t=><tr key={t.id}><td>{t.date}</td><td><b>{t.name}</b></td><td>{t.type === '转账' ? '账户转账' : t.category + (t.subcategory ? ' / '+t.subcategory : '')}</td><td>{t.tags.map(tag=><span className="tag" key={tag}>{tag}</span>)} <small>{t.note}</small></td><td className={t.type === '收入' ? 'amount-in' : 'amount-out'}>{t.type === '收入' ? '+' : t.type === '支出' ? '−' : ''}{money(t.amount)}</td><td><button className="action" onClick={()=>onEdit(t)}>编辑</button><button className="action" onClick={()=>onDelete(t.id)}>删除</button></td></tr>)}</tbody></table>;
 }
 function AllRecords({records,onEdit,onDelete,onBackup}:{records:Transaction[];onEdit:(t:Transaction)=>void;onDelete:(id:string)=>void;onBackup:()=>void}) {
  const [page,setPage]=useState(1);const pageSize=50;const pages=Math.max(1,Math.ceil(records.length/pageSize));const current=Math.min(page,pages);
@@ -114,7 +115,7 @@ function App(){
      {drafts.map(draft=><div className="draft-line" key={draft.id}>
        <Fields draft={draft}
          onChange={value=>setDrafts(rows=>rows.map(row=>row.id===draft.id?value:row))}/>
-       <button className="remove" type="button" disabled={busy} aria-label={'移除记录：'+(draft.category||draft.type)} onClick={()=>{const removeDraft = () => setDrafts(rows=>rows.filter(row=>row.id!==draft.id)); if (drafts.length === 1) transitionEntry(removeDraft); else removeDraft();}}>×</button>
+       <button className="remove" type="button" disabled={busy} aria-label={'移除记录：'+(draft.name||draft.category||draft.type)} onClick={()=>{const removeDraft = () => setDrafts(rows=>rows.filter(row=>row.id!==draft.id)); if (drafts.length === 1) transitionEntry(removeDraft); else removeDraft();}}>×</button>
      </div>)}
    </div></div>
    <div className="draft-foot"><button className="primary" disabled={busy}>{busy?'正在保存…':'保存记录'}</button></div>

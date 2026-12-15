@@ -8,26 +8,42 @@ fs.mkdirSync(dir, { recursive: true });
 const modelService = require('./model-service')(dir);
 const db = new DatabaseSync(path.join(dir, 'accounts.sqlite'));
 db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS transactions (
- id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('收入','支出','转账')),
+ id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', type TEXT NOT NULL CHECK(type IN ('收入','支出','转账')),
  amount INTEGER NOT NULL CHECK(amount > 0), date TEXT NOT NULL, account TEXT NOT NULL,
  category TEXT NOT NULL DEFAULT '', subcategory TEXT NOT NULL DEFAULT '', merchant TEXT NOT NULL DEFAULT '',
  to_account TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT ''
 ); CREATE INDEX IF NOT EXISTS transactions_date ON transactions(date);`);
-const insert = db.prepare('INSERT INTO transactions (id,type,amount,date,account,category,subcategory,to_account,tags,note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-const update = db.prepare('UPDATE transactions SET type=?, amount=?, date=?, account=?, category=?, subcategory=?, to_account=?, tags=?, note=? WHERE id=?');
+// Preserve free-form notes in legacy ledgers. Only the user can reliably identify product names.
+atomic(() => {
+ if (!db.prepare('PRAGMA table_info(transactions)').all().some(c => c.name === 'name')) {
+  db.exec("ALTER TABLE transactions ADD COLUMN name TEXT NOT NULL DEFAULT ''");
+ }
+ if (db.prepare("SELECT 1 FROM transactions WHERE name='' LIMIT 1").get()) {
+  const setName = db.prepare('UPDATE transactions SET name=? WHERE id=?');
+  for (const row of db.prepare("SELECT id, type, category, subcategory FROM transactions WHERE name=''").all()) {
+   setName.run(legacyName(row), row.id);
+  }
+ }
+});
+function legacyName(row) {
+ return row?.subcategory || row?.category || row?.type;
+}
+const insert = db.prepare('INSERT INTO transactions (id,type,amount,date,account,category,subcategory,to_account,tags,note,name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+const update = db.prepare('UPDATE transactions SET type=?, amount=?, date=?, account=?, category=?, subcategory=?, to_account=?, tags=?, note=?, name=? WHERE id=?');
 function validate(x) {
  if (!x || typeof x !== 'object' || !['收入','支出','转账'].includes(x.type)) throw Error('交易类型无效');
  if (!Number.isSafeInteger(x.amount) || x.amount <= 0 || x.amount > 99999999900) throw Error('金额无效');
  if (typeof x.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x.date) || !Number.isFinite(Date.parse(x.date)) || new Date(x.date).toISOString().slice(0,10) !== x.date) throw Error('日期无效');
- for (const k of ['account','category','subcategory','toAccount','note']) if (x[k] != null && (typeof x[k] !== 'string' || x[k].length > 1000)) throw Error('字段无效：'+k);
+ for (const k of ['name','account','category','subcategory','toAccount','note']) if (x[k] != null && (typeof x[k] !== 'string' || x[k].length > 1000)) throw Error('字段无效：'+k);
  const clean = k => (x[k] || '').trim();
+ if (!clean('name')) throw Error('请填写交易名称');
  if (x.type !== '转账' && !clean('category')) throw Error('分类不能为空');
  if (!Array.isArray(x.tags) || x.tags.length > 100 || x.tags.some(t => typeof t !== 'string' || t.length > 100)) throw Error('标签无效');
  const id = x.id || randomUUID(); if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(id)) throw Error('记录 ID 无效');
- return {id,type:x.type,amount:x.amount,date:x.date,account:clean('account'),category:clean('category'),subcategory:clean('subcategory'),toAccount:clean('toAccount'),tags:[...new Set(x.tags.map(t=>t.trim()).filter(Boolean))],note:clean('note')};
+ return {id,name:clean('name'),type:x.type,amount:x.amount,date:x.date,account:clean('account'),category:clean('category'),subcategory:clean('subcategory'),toAccount:clean('toAccount'),tags:[...new Set(x.tags.map(t=>t.trim()).filter(Boolean))],note:clean('note')};
 }
-function values(x){return [x.type,x.amount,x.date,x.account,x.category,x.subcategory,x.toAccount,JSON.stringify(x.tags),x.note]}
-function readAll(){return db.prepare('SELECT * FROM transactions ORDER BY date DESC, rowid DESC').all().map(x=>({id:x.id,type:x.type,amount:x.amount,date:x.date,account:x.account,category:x.category,subcategory:x.subcategory,toAccount:x.to_account,tags:JSON.parse(x.tags),note:x.note}))}
+function values(x){return [x.type,x.amount,x.date,x.account,x.category,x.subcategory,x.toAccount,JSON.stringify(x.tags),x.note,x.name]}
+function readAll(){return db.prepare('SELECT * FROM transactions ORDER BY date DESC, rowid DESC').all().map(x=>({id:x.id,name:x.name,type:x.type,amount:x.amount,date:x.date,account:x.account,category:x.category,subcategory:x.subcategory,toAccount:x.to_account,tags:JSON.parse(x.tags),note:x.note}))}
 function atomic(fn){db.exec('BEGIN IMMEDIATE');try{fn();db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}}
 function json(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value))}
 async function body(req, optional=false){let chunks=[],size=0;for await (const chunk of req){size+=chunk.length;if(size>5*1024*1024)throw Error('请求过大');chunks.push(chunk)}if(optional && size===0)return undefined;try{return JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw Error('JSON 格式无效')}}
@@ -49,7 +65,7 @@ const server=http.createServer(async(req,res)=>{try{
   if(url.pathname==='/api/model/generate'&&req.method==='POST')return json(res,200,await modelService.generate(await body(req), readAll()));
   if(url.pathname==='/api/transactions'&&req.method==='GET')return json(res,200,readAll());
   if(url.pathname==='/api/transactions'&&req.method==='POST'){const input=await body(req);if(!Array.isArray(input)||!input.length||input.length>1000)throw Error('请提供 1 至 1000 条记录');const records=input.map(validate);atomic(()=>records.forEach(x=>insert.run(x.id,...values(x))));return json(res,201,records)}
-  if(url.pathname==='/api/restore'&&req.method==='POST'){const input=await body(req);if(!Array.isArray(input)||input.length>10000)throw Error('备份格式无效');const records=input.map(validate);atomic(()=>{db.exec('DELETE FROM transactions');records.forEach(x=>insert.run(x.id,...values(x)))});return json(res,200,{count:records.length})}
+  if(url.pathname==='/api/restore'&&req.method==='POST'){const input=await body(req);if(!Array.isArray(input)||input.length>10000)throw Error('备份格式无效');const records=input.map(x=>validate(x && !Object.hasOwn(x,'name') ? {...x,name:legacyName(x)} : x));atomic(()=>{db.exec('DELETE FROM transactions');records.forEach(x=>insert.run(x.id,...values(x)))});return json(res,200,{count:records.length})}
   const match=url.pathname.match(/^\/api\/transactions\/([a-zA-Z0-9-]+)$/);
   if(match&&req.method==='PUT'){const x=validate({...await body(req),id:match[1]});const r=update.run(...values(x),x.id);return json(res,r.changes?200:404,r.changes?x:{error:'记录不存在'})}
   if(match&&req.method==='DELETE'){const r=db.prepare('DELETE FROM transactions WHERE id=?').run(match[1]);return json(res,r.changes?200:404,r.changes?{ok:true}:{error:'记录不存在'})}

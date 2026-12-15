@@ -21,7 +21,7 @@ test('saved configuration survives restart and temporary model requests', async 
       res.writeHead(401).end(JSON.stringify({error: {message: 'invalid'}}));
       return;
     }
-    const row = {type:'支出', amount:'28', date:'', dateStatus:'omitted', account:'现金',
+    const row = {type:'支出', name:'午饭', amount:'28', date:'', dateStatus:'omitted', account:'现金',
       toAccount:'', category:'餐饮', subcategory:'', tags:[], note:'', warnings:[]};
     res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({records:[row]})}}]}));
   });

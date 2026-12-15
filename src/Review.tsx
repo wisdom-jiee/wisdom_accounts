@@ -49,7 +49,7 @@ export function Review({ records, renderRecords }: {
   const active = groups.has(selection) ? selection : '';
   const needle = query.trim().toLocaleLowerCase();
   const visible = typed.filter(t => (!active || keys(t, dimension, daily).includes(active)) &&
-    [t.date, t.category, t.subcategory, t.note, ...t.tags]
+    [t.date, t.name, t.category, t.subcategory, t.note, ...t.tags]
       .some(value => value.toLocaleLowerCase().includes(needle))).sort((a, b) => b.date.localeCompare(a.date));
   const subtotal = visible.reduce((sum, t) => sum + t.amount, 0);
   function resetDetails() { setSelection(''); setQuery(''); setLimit(25); }
@@ -92,7 +92,7 @@ export function Review({ records, renderRecords }: {
       <section className="detail">
         <div className="review-section-title"><div><h2>{type}明细</h2>
           <p aria-live="polite">{active || '全部' + type} · {visible.length} 笔 · {money(subtotal)}</p></div>
-          <input type="search" aria-label="搜索明细" placeholder="搜分类、标签或备注" value={query}
+          <input type="search" aria-label="搜索明细" placeholder="搜名称、分类、标签或备注" value={query}
             onChange={e => { setQuery(e.target.value); setLimit(25); }}/></div>
         {visible.length > 0 ? <div className="review-rows" key={[type, dimension, active, period].join('/')} >{renderRecords(visible.slice(0, limit))}</div>
           : <div className="review-blank">{query ? '没有找到匹配记录' : '所选范围内没有' + type + '记录'}
