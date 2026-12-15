@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, type ModelConfig } from './api';
+import ModelPicker from './ModelPicker';
 import { flushSync } from 'react-dom';
 import { categories, money, today, toDraft, toTransaction, type Draft, type Transaction, type TransactionType } from './types';
 import './style.css';
@@ -32,30 +33,41 @@ function AllRecords({records,onEdit,onDelete,onBackup}:{records:Transaction[];on
  const visible=sorted.slice((current-1)*pageSize,current*pageSize);
  return <><div className="heading"><div><h1>所有记录</h1><p>按日期倒序 · 共 {records.length} 笔</p></div><button className="ghost" onClick={onBackup}>导出备份</button></div><div className="tablebox"><Records records={visible} onEdit={onEdit} onDelete={onDelete}/></div><div className="records-pagination"><span>共 {records.length} 条 · 第 {current} / {pages} 页</span><div><button className="ghost" disabled={current<=1} onClick={()=>setPage(current-1)}>上一页</button><button className="ghost" disabled={current>=pages} onClick={()=>setPage(current+1)}>下一页</button></div></div></>;
 }
-function Settings({config,onConfig}:{config:ModelConfig;onConfig:(c:ModelConfig)=>void}) {
+function Settings({config,onConfig,notify,setError}:{notify:(text:string)=>void;setError:(text:string)=>void;config:ModelConfig;onConfig:(c:ModelConfig)=>void}) {
  const presets=[{name:'OpenAI',url:'https://api.openai.com/v1'},{name:'DeepSeek',url:'https://api.deepseek.com/v1'}];
  const [mode,setMode]=useState<'provider'|'custom'>(!config?.baseURL||presets.some(p=>p.url===config.baseURL)?'provider':'custom');
- const [baseURL,setBaseURL]=useState(config?.baseURL||presets[0].url);const [model,setModel]=useState(config?.model||'');const [apiKey,setApiKey]=useState('');const [clearKey,setClearKey]=useState(false);const [models,setModels]=useState<string[]>([]);const [status,setStatus]=useState('');const [busy,setBusy]=useState(false);
+ const [baseURL,setBaseURL]=useState(config?.baseURL||presets[0].url);const [model,setModel]=useState(config?.model||'');const [apiKey,setApiKey]=useState('');const [clearKey,setClearKey]=useState(false);const [models,setModels]=useState<string[]>([]);const [busy,setBusy]=useState(false);
  const [replacingKey,setReplacingKey] = useState(false);
  const sameService = baseURL.trim().replace(/\/+$/, '') === config.baseURL;
  const keepKey = config.hasKey && sameService && !replacingKey && !clearKey;
  const formValues = {baseURL, model, apiKey: keepKey ? '' : apiKey, clearKey};
- async function run(action:()=>Promise<void>){setBusy(true);setStatus('');try{await action()}catch(e){setStatus(e instanceof Error?e.message:'操作失败')}finally{setBusy(false)}}
+ function changeService(url:string) {
+  setBaseURL(url);
+  setModels([]);
+  setModel(url.trim().replace(/\/+$/, '') === config.baseURL ? config.model : '');
+ }
+ async function loadModels() {
+  const ids=[...new Set(await api.models(formValues))].filter(id=>id.trim());
+  setModels(ids);
+  if (!ids.length) throw Error('服务商没有返回可用模型，请检查服务地址和密钥权限');
+  notify('已获取模型列表');
+ }
+ async function run(action:()=>Promise<void>){setBusy(true);setError('');try{await action()}catch(e){setError(e instanceof Error?e.message:'操作失败')}finally{setBusy(false)}}
  async function save(){const c=await api.saveConfig(formValues);onConfig(c);setReplacingKey(false);setApiKey('');setClearKey(false);return c}
  return <><div className="heading"><div><h1>模型设置</h1></div></div>
  <section className="model-settings" aria-label="模型配置">
- <div className="model-tabs" role="tablist" aria-label="服务类型"><button type="button" role="tab" aria-selected={mode==='provider'} className={mode==='provider'?'selected':''} onClick={()=>{setMode('provider');setBaseURL(presets[0].url);setModels([])}}>内置服务商</button><button type="button" role="tab" aria-selected={mode==='custom'} className={mode==='custom'?'selected':''} onClick={()=>{setMode('custom');setModels([])}}>自定义 API</button></div>
- <p className="model-intro">{mode==='provider'?'从内置目录选择服务商，填写 API 密钥并选择模型。':'连接中转站或自部署服务，填写兼容 OpenAI Chat Completions 的 API 地址和模型。'}</p>
- <div className="model-form">{mode==='provider'?<div className="model-field model-short"><label htmlFor="provider">提供商</label><select id="provider" value={baseURL} onChange={e=>{setBaseURL(e.target.value);setModels([])}}>{presets.map(p=><option key={p.url} value={p.url}>{p.name}</option>)}</select></div>:<><div className="model-field"><label htmlFor="base-url">API 地址</label><input id="base-url" value={baseURL} onChange={e=>{setBaseURL(e.target.value);setModels([])}} placeholder="https://gateway.example/v1"/></div><div className="model-field model-short"><label htmlFor="protocol">API 协议</label><select id="protocol" value="chat" disabled><option value="chat">OpenAI Chat Completions</option></select></div></>}
+ <div className="model-tabs" role="tablist" aria-label="服务类型"><button type="button" role="tab" disabled={busy} aria-selected={mode==='provider'} className={mode==='provider'?'selected':''} onClick={()=>{setMode('provider');changeService(presets[0].url)}}>内置服务商</button><button type="button" role="tab" disabled={busy} aria-selected={mode==='custom'} className={mode==='custom'?'selected':''} onClick={()=>{setMode('custom');setModels([])}}>自定义 API</button></div>
+ <p className="model-intro">{mode==='provider'?'从内置目录选择服务商，填写 API 密钥并选择模型。':'连接中转站或自部署服务，填写兼容 OpenAI Chat Completions 的 API 地址和密钥，再获取并选择模型。'}</p>
+ <div className="model-form">{mode==='provider'?<div className="model-field model-short"><label htmlFor="provider">提供商</label><select id="provider" disabled={busy} value={baseURL} onChange={e=>{changeService(e.target.value)}}>{presets.map(p=><option key={p.url} value={p.url}>{p.name}</option>)}</select></div>:<><div className="model-field"><label htmlFor="base-url">API 地址</label><input id="base-url" disabled={busy} value={baseURL} onChange={e=>{changeService(e.target.value)}} placeholder="https://gateway.example/v1"/></div><div className="model-field model-short"><label htmlFor="protocol">API 协议</label><select id="protocol" value="chat" disabled><option value="chat">OpenAI Chat Completions</option></select></div></>}
  <div className="model-field">
    {keepKey ? <div className="model-catalog-head"><span>API 密钥已保存</span><button type="button" onClick={()=>setReplacingKey(true)}>更换密钥</button></div>
     : <><label htmlFor="api-key">API 密钥</label><input id="api-key" type="password" autoComplete="off" disabled={clearKey} value={apiKey} onChange={e=>setApiKey(e.target.value)} placeholder={sameService && config.hasKey ? '留空沿用已保存密钥' : '输入此服务的 API 密钥'}/></>}
    {config.hasKey && <label className="model-check"><input type="checkbox" checked={clearKey} onChange={e=>setClearKey(e.target.checked)}/> 保存时清除密钥</label>}
  </div>
- <div className="model-divider"/><div className="model-catalog-head"><label htmlFor="model-id">模型目录</label><button type="button" disabled={busy||!baseURL} onClick={()=>run(async()=>{setModels(await api.models(formValues));setStatus('已获取模型列表，请选择或输入模型 ID')})}>获取可用模型</button></div>
- <div className="model-field"><input id="model-id" list="model-list" value={model} onChange={e=>setModel(e.target.value)} placeholder="选择或手动输入模型 ID"/><datalist id="model-list">{models.map(m=><option key={m} value={m}/>)}</datalist><p className="model-hint">{models.length?'已获取 '+models.length+' 个模型，也可以手动输入。':'如果无法获取模型列表，仍可直接输入模型 ID。'}</p></div>
+ <div className="model-divider"/><div className="model-catalog-head"><label htmlFor="model-id">模型目录</label><button type="button" disabled={busy||!baseURL} onClick={()=>run(loadModels)}>获取可用模型</button></div>
+ <ModelPicker models={models} value={model} disabled={busy} onChange={setModel}/>
  <p className="model-privacy">记账内容会发送至所配置的模型服务。测试连接会调用模型，可能产生少量费用。</p>
- <div className="model-actions"><button className="model-secondary" type="button" disabled={busy} onClick={()=>run(async()=>{onConfig(await api.clearConfig());setReplacingKey(false);setBaseURL(presets[0].url);setMode('provider');setModel('');setApiKey('');setClearKey(false);setModels([]);setStatus('配置已清除')})}>清除配置</button><div><button className="model-secondary" type="button" disabled={busy} onClick={()=>run(async()=>{await api.testModel(formValues);setStatus('连接成功')})}>测试连接</button><button className="model-primary" type="button" disabled={busy} onClick={()=>run(async()=>{await save();setStatus('配置已保存')})}>{busy?'处理中…':'保存'}</button></div></div>{status&&<p className="model-status" role="status">{status}</p>}
+ <div className="model-actions"><button className="model-secondary" type="button" disabled={busy} onClick={()=>run(async()=>{onConfig(await api.clearConfig());setReplacingKey(false);setBaseURL(presets[0].url);setMode('provider');setModel('');setApiKey('');setClearKey(false);setModels([]);notify('配置已清除')})}>清除配置</button><div><button className="model-secondary" type="button" disabled={busy||!model} onClick={()=>run(async()=>{await api.testModel(formValues);notify('连接成功')})}>测试连接</button><button className="model-primary" type="button" disabled={busy} onClick={()=>run(async()=>{await save();notify('配置已保存')})}>{busy?'处理中…':'保存'}</button></div></div>
  </div></section></>;
 }
 function transitionEntry(update: () => void) {
@@ -65,10 +77,35 @@ function transitionEntry(update: () => void) {
  }
  document.startViewTransition(() => flushSync(update));
 }
+type ToastTone = 'success' | 'warning' | 'error';
+
+function Toast({tone, text, action, onAction}:{
+ tone:ToastTone; text:string; action?:string; onAction?:()=>void;
+}) {
+ return <div className={'toast toast-'+tone} role={tone==='success'?'status':'alert'}>
+   <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+     {tone==='warning' ? <path d="M10.25 4.2a2 2 0 0 1 3.5 0l8 14a2 2 0 0 1-1.75 3H4a2 2 0 0 1-1.75-3z"/> : <circle cx="12" cy="12" r="9.5"/>}
+     <path d={tone==='success'?'m7.5 12 3 3 6-6':tone==='warning'?'M12 9v5m0 3v.1':'M12 7.5V13m0 3.5v.1'}/>
+   </svg>
+   <span>{text}</span>
+   {action && <button type="button" onClick={onAction}>{action}</button>}
+ </div>
+}
+
 function App(){
- const [records,setRecords]=useState<Transaction[]>([]);const [drafts,setDrafts]=useState<Draft[]>([]);const [editing,setEditing]=useState<Draft|null>(null);const [page,setPage]=useState<PageKey>('record');const [error,setError]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);
+ const [records,setRecords]=useState<Transaction[]>([]);const [drafts,setDrafts]=useState<Draft[]>([]);const [editing,setEditing]=useState<Draft|null>(null);const [page,setPage]=useState<PageKey>('record');const [busy,setBusy]=useState(false);
+ const [error,setNotice]=useState<{text:string; tone:Exclude<ToastTone,'success'>}|null>(null);
+ function setError(text:string, tone:'error'|'warning'='error') {
+   setNotice(text ? {text,tone} : null);
+ }
+ const [success,setSuccess]=useState<{text:string}|null>(null);
+ function notify(text:string){setSuccess({text})}
+ useEffect(()=>{
+   if (!success) return;
+   const timer = window.setTimeout(()=>setSuccess(null), 3000);
+   return ()=>window.clearTimeout(timer);
+ },[success]);
  const [config,setConfig]=useState<ModelConfig|null>(null);const [text,setText]=useState('');const [generating,setGenerating]=useState(false);const [adding,setAdding]=useState(false);
- const [generationError,setGenerationError] = useState('');
  const [failureCount,setFailureCount] = useState(0);
  const [configError,setConfigError] = useState(false);
  const [configAttempt,setConfigAttempt] = useState(0);
@@ -77,16 +114,14 @@ function App(){
    api.config().then(value=>{if(active)setConfig(value)}).catch(()=>{if(active)setConfigError(true)});
    return ()=>{active=false};
  },[configAttempt]);
- const configNotice = configError
-   ? <div className="notice" role="alert">模型配置读取失败<button onClick={()=>{setConfigError(false);setConfigAttempt(n=>n+1)}}>重试</button></div>
-   : <p role="status">正在读取模型配置…</p>;
+ const configNotice = configError ? null : <p role="status">正在读取模型配置…</p>;
  async function generate() {
    if (!config || !config.configured) {
-     setGenerationError(!config ? '记录失败：模型配置暂不可用，请重试' : '记录失败：请先配置模型');
+     setError(!config ? '记录失败：模型配置暂不可用，请重试' : '记录失败：请先配置模型', 'warning');
      setFailureCount(n=>n+1);
      return;
    }
-   setGenerating(true); setError(''); setGenerationError(''); setMessage('');
+   setGenerating(true); setError(''); setSuccess(null);
    try {
      const result = await api.generate(text, today(), categories);
      transitionEntry(() => {
@@ -95,20 +130,36 @@ function App(){
      });
    } catch (e) {
      setGenerating(false);
-     setGenerationError('生成失败：'+(e instanceof Error ? e.message : '请重试'));
+     setError('生成失败：'+(e instanceof Error ? e.message : '请重试'));
      setFailureCount(n=>n+1);
    }
  }
  const refresh=async()=>setRecords(await api.list());useEffect(()=>{api.list().then(setRecords).catch(e=>setError(`无法连接后端：${e.message}`))},[]);
- async function submit(e:FormEvent){e.preventDefault();try{if(!drafts.length)throw new Error('请先添加记录');const values=drafts.map(toTransaction);setBusy(true);await api.create(values);setDrafts([]);setAdding(false);setMessage(`已保存 ${values.length} 条记录`);await refresh()}catch(e){setError(e instanceof Error?e.message:'保存失败')}finally{setBusy(false)}}
- async function saveEdit(e:FormEvent){e.preventDefault();if(!editing)return;try{setBusy(true);await api.update(toTransaction(editing));setEditing(null);await refresh();setMessage('修改已保存')}catch(e){setError(e instanceof Error?e.message:'保存失败')}finally{setBusy(false)}}
- async function remove(id:string){if(!confirm('确定删除这条记录吗？删除后统计会随之更新。'))return;try{await api.remove(id);await refresh();setMessage('记录已删除')}catch(e){setError(e instanceof Error?e.message:'删除失败')}}
+ function showInvalidField(e:FormEvent<HTMLFormElement>) {
+   e.preventDefault();
+   const field=e.target;
+   if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement)) return;
+   if (field!==e.currentTarget.querySelector(':invalid')) return;
+   field.focus();
+   const label=field.labels?.[0]?.querySelector('.field-name')?.textContent?.replace(/\s*\*$/, '');
+   setError(label ? label+'：'+field.validationMessage : field.validationMessage, 'warning');
+ }
+ async function submit(e:FormEvent){e.preventDefault();setError('');try{if(!drafts.length)throw new Error('请先添加记录');const values=drafts.map(toTransaction);setBusy(true);await api.create(values);setDrafts([]);setAdding(false);notify(`已保存 ${values.length} 条记录`);await refresh()}catch(e){setError(e instanceof Error?e.message:'保存失败')}finally{setBusy(false)}}
+ async function saveEdit(e:FormEvent){e.preventDefault();if(!editing)return;setError('');try{setBusy(true);await api.update(toTransaction(editing));setEditing(null);await refresh();notify('修改已保存')}catch(e){setError(e instanceof Error?e.message:'保存失败')}finally{setBusy(false)}}
+ async function remove(id:string){if(!confirm('确定删除这条记录吗？删除后统计会随之更新。'))return;setError('');try{await api.remove(id);await refresh();notify('记录已删除')}catch(e){setError(e instanceof Error?e.message:'删除失败')}}
  function backup(){const blob=new Blob([JSON.stringify({version:1,records},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`account-backup-${today()}.json`;a.click();URL.revokeObjectURL(url)}
- return <><TopNav page={page} onNavigate={setPage}/><main key={page} className={'page-'+page+(page==='record' && (!drafts.length || adding) ? ' showing-hero' : '')}>{error&&<div className="notice" role="alert">{error} <button onClick={()=>setError('')}>关闭</button></div>}{message&&<div className="notice" role="status">{message} <button onClick={()=>setMessage('')}>关闭</button></div>}{page==='record'?<>{!drafts.length || adding ? <EntryHero
-   text={text} setText={setText} generating={generating} error={generationError} failureCount={failureCount} onGenerate={generate}
+ return <><TopNav page={page} onNavigate={setPage}/>
+ <div className="toast-stack">
+   {success && <Toast tone="success" text={success.text}/>}
+   {error && <Toast {...error} action="关闭" onAction={()=>setError('')}/>}
+   {configError && (page==='record'||page==='settings') && <Toast tone="error" text="模型配置读取失败" action="重试"
+     onAction={()=>{setConfigError(false);setConfigAttempt(n=>n+1)}}/>}
+ </div>
+ <main key={page} className={'page-'+page+(page==='record' && (!drafts.length || adding) ? ' showing-hero' : '')}>{page==='record'?<>{!drafts.length || adding ? <EntryHero
+   text={text} setText={setText} generating={generating} failureCount={failureCount} onGenerate={generate}
    onReturn={drafts.length ? ()=>setAdding(false) : undefined}
    status={!config ? configNotice : !config.configured ? <button className="action" onClick={()=>setPage('settings')}>配置模型服务 →</button> : null}
- /> : <form className="draft-sheet" onSubmit={submit}>
+ /> : <form className="draft-sheet" onInvalid={showInvalidField} onSubmit={submit}>
    <div className="draft-heading"><h2>待保存记录 <small>{drafts.length} 笔</small></h2>
      <button type="button" className="action" disabled={busy} onClick={()=>setAdding(true)}>继续添加</button></div>
    <div className="draft-scroll"><div className="draft-list">
@@ -119,6 +170,6 @@ function App(){
      </div>)}
    </div></div>
    <div className="draft-foot"><button className="primary" disabled={busy}>{busy?'正在保存…':'保存记录'}</button></div>
- </form>}</>:page==='dashboard'?<Dashboard records={records}/>:page==='all'?<AllRecords records={records} onEdit={t=>setEditing(toDraft(t))} onDelete={remove} onBackup={backup}/>:page==='settings'?(config ? <Settings config={config} onConfig={setConfig}/> : <><div className="heading"><h1>模型设置</h1></div>{configNotice}</>):<Review renderRecords={(rows)=><Records records={rows} onEdit={t=>setEditing(toDraft(t))} onDelete={remove}/>} records={records}/>}</main>{editing&&<div className="modal-backdrop" onClick={()=>setEditing(null)}><div className="modal" role="dialog" aria-modal="true" aria-label="编辑记录" onClick={e=>e.stopPropagation()}><h2>编辑记录</h2><form onSubmit={saveEdit}><Fields draft={editing} onChange={setEditing}/><div className="formfoot"><button className="ghost" type="button" onClick={()=>setEditing(null)}>取消</button><button className="primary" disabled={busy}>保存修改</button></div></form></div></div>}</>;
+ </form>}</>:page==='dashboard'?<Dashboard records={records}/>:page==='all'?<AllRecords records={records} onEdit={t=>setEditing(toDraft(t))} onDelete={remove} onBackup={backup}/>:page==='settings'?(config ? <Settings notify={notify} setError={setError} config={config} onConfig={setConfig}/> : <><div className="heading"><h1>模型设置</h1></div>{configNotice}</>):<Review renderRecords={(rows)=><Records records={rows} onEdit={t=>setEditing(toDraft(t))} onDelete={remove}/>} records={records}/>}</main>{editing&&<div className="modal-backdrop" onClick={()=>setEditing(null)}><div className="modal" role="dialog" aria-modal="true" aria-label="编辑记录" onClick={e=>e.stopPropagation()}><h2>编辑记录</h2><form onInvalid={showInvalidField} onSubmit={saveEdit}><Fields draft={editing} onChange={setEditing}/><div className="formfoot"><button className="ghost" type="button" onClick={()=>setEditing(null)}>取消</button><button className="primary" disabled={busy}>保存修改</button></div></form></div></div>}</>;
 }
 export default App;

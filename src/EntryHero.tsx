@@ -9,11 +9,10 @@ interface Props {
   onGenerate: () => void;
   onReturn?: () => void;
   status: ReactNode;
-  error: string;
   failureCount: number;
 }
 
-export default function EntryHero({text, setText, generating, onGenerate, onReturn, status, error, failureCount}: Props) {
+export default function EntryHero({text, setText, generating, onGenerate, onReturn, status, failureCount}: Props) {
   const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     if (!input.current) return;
@@ -38,7 +37,6 @@ export default function EntryHero({text, setText, generating, onGenerate, onRetu
           }}/>
         <button className="composer-button" type="submit" disabled={!canGenerate}>{generating ? '正在生成…' : '记录'}</button>
       </form>
-      {error && <p className="hero-error" role="alert">{error}</p>}
       {(status || onReturn) && <div id="entry-hint" className="hero-status">{status}
         {onReturn && <button type="button" className="action" onClick={onReturn} disabled={generating}>返回草稿</button>}
       </div>}
