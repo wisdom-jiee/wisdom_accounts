@@ -2,6 +2,37 @@ const OpenAI = require('openai');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const REQUEST_TIMEOUT_MS = 90_000;
+
+function modelErrorMessage(error) {
+ const status = error.status;
+ if (error instanceof OpenAI.APIConnectionTimeoutError || error.name === 'TimeoutError') {
+  return '模型请求超时（90 秒），请稍后重试或切换模型';
+ }
+ if (status === 408 || status === 504) return '模型服务响应超时，请稍后重试';
+ if (error instanceof OpenAI.APIConnectionError || error.cause?.code) {
+  return '网络异常，无法连接模型服务，请检查网络、代理或服务地址';
+ }
+
+ // 中转站可能用相同的 HTTP 状态码返回限流和余额错误，不向界面透传原始响应。
+ const detail = [error.code, error.type, error.message].join(' ').toLowerCase().replace(/[_-]/g, ' ');
+ if (status === 402 || /insufficient (quota|balance|funds|credits?)|exceeded your current quota|balance (is )?(insufficient|too low)|credit balance|billing hard limit|余额不足|额度不足|配额不足|额度已用尽|欠费/.test(detail)) {
+  return '模型服务余额或可用额度不足，请检查账户余额和配额';
+ }
+ if (status === 401 || /invalid api key|authentication error|密钥无效/.test(detail)) {
+  return '认证失败，请检查 API Key 是否正确或已失效';
+ }
+ if (status === 403) return '访问被拒绝，请检查 API Key 的模型访问权限';
+ if (status === 404) return '接口或模型不存在，请检查服务地址和模型名称';
+ if (/upstream.*rate limit|上游.*限流/.test(detail)) return '上游服务限流，请稍后重试或切换模型';
+ if (status === 429 || /rate limit|too many requests|限流|请求过于频繁/.test(detail)) {
+  return '模型服务限流，请稍后重试或切换模型';
+ }
+ if (status) return '模型服务请求失败（HTTP ' + status + '）';
+ if (error instanceof SyntaxError) return '模型返回格式无效，请重试或更换模型';
+ return '模型服务请求失败，请稍后重试';
+}
+
 module.exports = function(dir) {
  const file = path.join(dir, 'model-config.json');
  function read(){try{return JSON.parse(fs.readFileSync(file,'utf8'))}catch(e){if(e.code==='ENOENT')return {};throw Error('无法读取模型配置')}}
@@ -29,10 +60,56 @@ module.exports = function(dir) {
   } finally { fs.rmSync(temp, {force: true}); }
   return publicConfig();
  }
- function client(input){const c=input === undefined ? read() : resolveConfig(input);if(!c.baseURL||!c.apiKey)throw Error('请先配置服务地址和 API Key');return [new OpenAI({apiKey:c.apiKey,baseURL:c.baseURL,timeout:30000,maxRetries:0}),c]}
- async function call(fn){try{return await fn()}catch(e){if(e.status===401||e.status===403)throw Error('认证失败，请检查 API Key 和权限');if(e.status===404)throw Error('接口或模型不存在，请检查地址和模型');if(e.status===429)throw Error('请求受限或额度不足，请检查服务商账户');if(e.name==='APIConnectionTimeoutError')throw Error('请求超时，请重试');if(e.status)throw Error(`模型服务请求失败（HTTP ${e.status}）`);throw Error('无法连接模型服务或解析其响应，请检查配置')}}
- async function models(input){const [c]=client(input);return call(async()=>{const list=await c.models.list();return list.data.slice(0,1000).map(x=>x.id).filter(x=>typeof x==='string')})}
- async function completion(messages, onChunk, input){const [sdk,c]=client(input);if(!c.model)throw Error('请先配置模型');return call(async()=>{if(onChunk){const stream=await sdk.chat.completions.create({model:c.model,messages,max_tokens:3000,stream:true});let text='';for await(const chunk of stream){const delta=chunk.choices?.[0]?.delta?.content;if(typeof delta==='string'){text+=delta;if(text.length>50000){stream.controller.abort();throw Error('bad response')}onChunk(delta)}}if(!text)throw Error('bad response');return text}const r=await sdk.chat.completions.create({model:c.model,messages,max_tokens:3000});const text=r.choices?.[0]?.message?.content;if(typeof text!=='string'||text.length>50000)throw Error('bad response');return text})}
+ function client(input){const c=input === undefined ? read() : resolveConfig(input);if(!c.baseURL||!c.apiKey)throw Error('请先配置服务地址和 API Key');return [new OpenAI({apiKey:c.apiKey,baseURL:c.baseURL,timeout:REQUEST_TIMEOUT_MS,maxRetries:0}),c]}
+ async function call(fn) {
+  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  try {
+   const result = await fn(signal);
+   signal.throwIfAborted();
+   return result;
+  } catch (error) {
+   throw Error(modelErrorMessage(signal.aborted ? signal.reason : error));
+  }
+ }
+
+ function checkResponse(data) {
+  if (data?.error) throw new OpenAI.APIError(undefined, data.error);
+ }
+
+ async function models(input) {
+  const [sdk] = client(input);
+  return call(async signal => {
+   const list = await sdk.models.list({signal});
+   checkResponse(list);
+   if (!Array.isArray(list?.data)) throw new SyntaxError();
+   return list.data.map(x=>x?.id).filter(x=>typeof x==='string');
+  });
+ }
+
+ async function completion(messages, onChunk, input) {
+  const [sdk,c] = client(input);
+  if (!c.model) throw Error('请先配置模型');
+  return call(async signal => {
+   const params = {model:c.model, messages, max_tokens:3000};
+   let text = '';
+   if (onChunk) {
+    const stream = await sdk.chat.completions.create({...params,stream:true}, {signal});
+    for await (const chunk of stream) {
+     const delta = chunk?.choices?.[0]?.delta?.content;
+     if (typeof delta !== 'string') continue;
+     text += delta;
+     if (text.length > 50000) throw new SyntaxError();
+     onChunk(delta);
+    }
+   } else {
+    const response = await sdk.chat.completions.create(params, {signal});
+    checkResponse(response);
+    text = response?.choices?.[0]?.message?.content;
+   }
+   if (typeof text !== 'string' || !text.trim() || text.length > 50000) throw new SyntaxError();
+   return text;
+  });
+ }
  async function test(input){await completion([{role:'user',content:'回复 OK'}], undefined, input);return {ok:true}}
  async function generate(input, history=[], onChunk){if(!input||typeof input.text!=='string'||!input.text.trim()||input.text.length>10000)throw Error('请输入不超过 10000 字的记账内容');if(!validDate(input.today))throw Error('当前日期无效');if(!Array.isArray(input.categories)||input.categories.some(x=>typeof x!=='string'||x.length>100)||input.categories.length>100)throw Error('分类无效');
  const unique = values => [...new Set(values.filter(v=>typeof v==='string' && v.trim()).map(v=>v.trim()))];

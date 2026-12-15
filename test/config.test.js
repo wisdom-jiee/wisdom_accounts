@@ -9,6 +9,7 @@ const path = require('node:path');
 
 test('saved configuration survives restart and temporary model requests', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-config-'));
+  let providerError;
   const provider = http.createServer(async (req, res) => {
     const saved = req.headers.authorization === 'Bearer saved-key';
     res.setHeader('Content-Type', 'application/json');
@@ -19,6 +20,10 @@ test('saved configuration survives restart and temporary model requests', async 
     for await (const chunk of req) text += chunk;
     if (!saved || JSON.parse(text).model !== 'saved-model') {
       res.writeHead(401).end(JSON.stringify({error: {message: 'invalid'}}));
+      return;
+    }
+    if (providerError) {
+      res.writeHead(429).end(JSON.stringify({error:providerError}));
       return;
     }
     const row = {type:'支出', name:'午饭', amount:'28', date:'', dateStatus:'omitted', account:'现金',
@@ -59,6 +64,13 @@ test('saved configuration survives restart and temporary model requests', async 
     const args = {text:'午餐28元',today:'2026-12-01',accounts:['现金'],categories:['餐饮']};
     const drafts = await (await call('generate','POST',args)).json();
     assert.equal(drafts[0].amount,'28');
+    providerError = {message:'Upstream rate limit exceeded, please retry later'};
+    assert.match((await (await call('generate','POST',args)).json()).error, /上游服务限流/);
+    providerError = {code:'insufficient_quota'};
+    const stream = await call('generate-stream','POST',args);
+    const last = JSON.parse((await stream.text()).trim().split('\n').at(-1));
+    assert.equal(last.type,'error');
+    assert.match(last.message,/额度不足/);
   } finally {
     await stop();
     provider.close();
